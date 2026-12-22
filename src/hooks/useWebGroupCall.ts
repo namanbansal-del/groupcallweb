@@ -207,6 +207,29 @@ export function useWebGroupCall({
     return audioContextRef.current;
   }, []);
 
+  // Gentle two-note chime when someone asks to join (Waiting Room)
+  const playKnockChime = useCallback(() => {
+    try {
+      const ctx = getOrCreateAudioContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const notes = [587.33, 880]; // D5 -> A5
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + idx * 0.12);
+        gain.gain.setValueAtTime(0.0001, now + idx * 0.12);
+        gain.gain.exponentialRampToValueAtTime(0.16, now + idx * 0.12 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.12 + 0.22);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + idx * 0.12);
+        osc.stop(now + idx * 0.12 + 0.24);
+      });
+    } catch {}
+  }, [getOrCreateAudioContext]);
+
   const attachRemoteAudioAnalyser = useCallback(
     (peerId: string, stream: MediaStream) => {
       try {
@@ -2820,9 +2843,14 @@ export function useWebGroupCall({
 
     const onKnockRequest = (req: { socketId: string; userId: string; userName: string }) => {
       if (!req?.socketId || recentlyAdmittedRef.current.has(req.socketId)) return;
+      let shouldChime = false;
       setCallState((prev) => {
         if (prev.participants.some((p) => p.socketId === req.socketId || p.id === req.socketId)) {
           return prev;
+        }
+        const alreadyWaiting = prev.knockRequests.some((k) => k.socketId === req.socketId);
+        if (!alreadyWaiting) {
+          shouldChime = true;
         }
         return {
           ...prev,
@@ -2832,6 +2860,9 @@ export function useWebGroupCall({
           ],
         };
       });
+      if (shouldChime) {
+        playKnockChime();
+      }
     };
 
     const onHostChanged = (payload: any = {}) => {
