@@ -443,10 +443,26 @@ export function useWebGroupCall({
           }
 
           if (data.type === 'host-remove') {
-            const isMe = data.targetId === currentUser.id || data.targetId === socket?.id;
+            const isMe =
+              data.targetId === currentUser.id ||
+              data.targetId === socket?.id ||
+              (data.targetUserId && data.targetUserId === currentUser.id);
             if (isMe) {
-              leaveGroupCall();
+              leaveGroupCallRef.current();
               setRemovedNotice('You were removed from the meeting by the host.');
+            } else if (data.targetId || data.targetUserId) {
+              const tid = data.targetId || data.targetUserId;
+              const pc = peersRef.current.get(tid);
+              if (pc) {
+                pc.close();
+                peersRef.current.delete(tid);
+              }
+              setCallState((p) => ({
+                ...p,
+                participants: p.participants.filter(
+                  (x) => x.id !== tid && x.socketId !== tid && x.userId !== tid
+                ),
+              }));
             }
             return;
           }
@@ -2165,11 +2181,26 @@ export function useWebGroupCall({
     [currentUser.id, socket]
   );
 
-  const onHostRemove = useCallback(() => {
+  const onHostRemove = useCallback((payload: any = {}) => {
     if (stateRef.current.status === 'idle') return;
+    const targetId = payload?.targetSocketId || payload?.targetId || payload?.socketId;
+    if (targetId && targetId !== socket?.id && targetId !== currentUser.id) {
+      const pc = peersRef.current.get(targetId);
+      if (pc) {
+        pc.close();
+        peersRef.current.delete(targetId);
+      }
+      setCallState((prev) => ({
+        ...prev,
+        participants: prev.participants.filter(
+          (p) => p.id !== targetId && p.socketId !== targetId && p.userId !== targetId
+        ),
+      }));
+      return;
+    }
     leaveGroupCallRef.current();
-    setRemovedNotice('You were removed from the meeting by the host.');
-  }, []);
+    setRemovedNotice(payload?.reason || 'You were removed from the meeting by the host.');
+  }, [currentUser.id, socket]);
 
   const onHostSettingsUpdate = useCallback(
     (payload: any = {}) => {
@@ -2928,6 +2959,8 @@ export function useWebGroupCall({
     socket.on('host:stop-screenshare', onHostStopScreenShare);
     socket.on('host-remove', onHostRemove);
     socket.on('kicked-from-room', onHostRemove);
+    socket.on('user-kicked', onHostRemove);
+    socket.on('removed-from-room', onHostRemove);
     socket.on('host-controls-updated', onHostSettingsUpdate);
     socket.on('peer:host-settings', onHostSettingsUpdate);
     socket.on('host:settings-update', onHostSettingsUpdate);
@@ -2979,6 +3012,8 @@ export function useWebGroupCall({
       socket.off('host:stop-screenshare', onHostStopScreenShare);
       socket.off('host-remove', onHostRemove);
       socket.off('kicked-from-room', onHostRemove);
+      socket.off('user-kicked', onHostRemove);
+      socket.off('removed-from-room', onHostRemove);
       socket.off('host-controls-updated', onHostSettingsUpdate);
       socket.off('peer:host-settings', onHostSettingsUpdate);
       socket.off('host:settings-update', onHostSettingsUpdate);
@@ -3119,17 +3154,38 @@ export function useWebGroupCall({
 
   const hostRemoveParticipant = useCallback(
     (peerId: string) => {
-      broadcast({ type: 'host-remove', targetId: peerId });
-      socket?.emit('host:remove-user', { targetId: peerId, roomId: stateRef.current.roomId });
-      const pc = peersRef.current.get(peerId);
-      if (pc) {
-        pc.close();
-        peersRef.current.delete(peerId);
-      }
+      const target = stateRef.current.participants.find(
+        (p) => p.id === peerId || p.socketId === peerId || p.userId === peerId
+      );
+      const targetSocketId = target?.socketId || peerId;
+      const targetUserId = target?.userId || peerId;
+      const payload = {
+        targetId: targetSocketId,
+        targetSocketId,
+        userId: targetUserId,
+        roomId: stateRef.current.roomId,
+        roomCode: stateRef.current.roomId,
+      };
+      broadcast({ type: 'host-remove', targetId: targetSocketId, targetUserId });
+      socket?.emit('host:remove-user', payload);
+      socket?.emit('kick-user', payload);
+      socket?.emit('remove-user', payload);
+      window.setTimeout(() => {
+        const pc = peersRef.current.get(targetSocketId) || peersRef.current.get(peerId);
+        if (pc) {
+          pc.close();
+          peersRef.current.delete(targetSocketId);
+          peersRef.current.delete(peerId);
+        }
+      }, 150);
       setCallState((prev) => ({
         ...prev,
         participants: prev.participants.filter(
-          (p) => p.id !== peerId && p.socketId !== peerId && p.userId !== peerId
+          (p) =>
+            p.id !== peerId &&
+            p.socketId !== peerId &&
+            p.userId !== peerId &&
+            p.socketId !== targetSocketId
         ),
       }));
     },
