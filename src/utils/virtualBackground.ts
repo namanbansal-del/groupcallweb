@@ -57,7 +57,7 @@ export class VirtualBackgroundProcessor {
     this.canvas = document.createElement('canvas');
     this.canvas.width = 960;
     this.canvas.height = 540;
-    this.ctx = this.canvas.getContext('2d', { alpha: false });
+    this.ctx = this.canvas.getContext('2d');
 
     this.inputCanvas = document.createElement('canvas');
     this.inputCanvas.width = 320;
