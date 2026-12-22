@@ -573,8 +573,13 @@ export function useWebGroupCall({
 
           if (data.type === 'poll:upsert' && data.poll) {
             setPolls((prev) => {
-              const idx = prev.findIndex((p) => p.id === data.poll.id);
-              return idx >= 0 ? prev.map((p, i) => (i === idx ? data.poll : p)) : [...prev, data.poll];
+              const incoming = data.poll;
+              const idx = prev.findIndex(
+                (p) =>
+                  p.id === incoming.id ||
+                  p.question.trim().toLowerCase() === String(incoming.question || '').trim().toLowerCase()
+              );
+              return idx >= 0 ? prev.map((p, i) => (i === idx ? incoming : p)) : [...prev, incoming];
             });
             return;
           }
@@ -598,8 +603,13 @@ export function useWebGroupCall({
 
           if (data.type === 'qa:upsert' && data.question) {
             setQuestions((prev) => {
-              const idx = prev.findIndex((q) => q.id === data.question.id);
-              return idx >= 0 ? prev.map((q, i) => (i === idx ? data.question : q)) : [...prev, data.question];
+              const incoming = data.question;
+              const idx = prev.findIndex(
+                (q) =>
+                  q.id === incoming.id ||
+                  q.text.trim().toLowerCase() === String(incoming.text || '').trim().toLowerCase()
+              );
+              return idx >= 0 ? prev.map((q, i) => (i === idx ? incoming : q)) : [...prev, incoming];
             });
             return;
           }
@@ -3084,10 +3094,9 @@ export function useWebGroupCall({
       const poll = normalizePoll(rawPoll);
       if (!poll) return;
       setPolls((prev) => {
+        const qNorm = poll.question.trim().toLowerCase();
         const idx = prev.findIndex(
-          (p) =>
-            p.id === poll.id ||
-            (p.question === poll.question && Math.abs((p.createdAt || 0) - (poll.createdAt || 0)) < 5000)
+          (p) => p.id === poll.id || p.question.trim().toLowerCase() === qNorm
         );
         if (idx >= 0) {
           const existing = prev[idx];
@@ -3103,10 +3112,9 @@ export function useWebGroupCall({
       const q = normalizeQa(rawQ);
       if (!q) return;
       setQuestions((prev) => {
+        const tNorm = q.text.trim().toLowerCase();
         const idx = prev.findIndex(
-          (item) =>
-            item.id === q.id ||
-            (item.text === q.text && Math.abs((item.createdAt || 0) - (q.createdAt || 0)) < 5000)
+          (item) => item.id === q.id || item.text.trim().toLowerCase() === tNorm
         );
         return idx >= 0 ? prev.map((item, i) => (i === idx ? q : item)) : [...prev, q];
       });
@@ -3163,13 +3171,17 @@ export function useWebGroupCall({
     });
     socket.on('chat:message', onChatMessage);
     socket.on('polls:sync', (payload: any) => {
-      if (Array.isArray(payload?.polls)) setPolls(payload.polls);
+      if (Array.isArray(payload?.polls)) {
+        payload.polls.forEach((p: any) => onPollUpsert(p));
+      }
     });
     socket.on('poll:created', onPollUpsert);
     socket.on('poll:updated', onPollUpsert);
     socket.on('poll:closed', onPollUpsert);
     socket.on('qa:sync', (payload: any) => {
-      if (Array.isArray(payload?.questions)) setQuestions(payload.questions);
+      if (Array.isArray(payload?.questions)) {
+        payload.questions.forEach((q: any) => onQaUpsert(q));
+      }
     });
     socket.on('qa:added', onQaUpsert);
     socket.on('qa:updated', onQaUpsert);
