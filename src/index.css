@@ -5497,12 +5497,45 @@ body,
   line-height: 1.4;
 }
 
-/* ── Polls & Q&A Cards (#8) ────────────────────────────────────────────── */
+/* ── Polls, Q&A, Whiteboard, Breakout & Recap Light Modal (#8) ─────────── */
+.host-controls-modal.light-extras-modal {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  color: #0F172A;
+  box-shadow: 0 24px 48px rgba(15, 23, 42, 0.16);
+}
+
+.light-extras-modal .host-modal-title {
+  color: #0F172A;
+}
+
+.light-extras-modal .host-modal-desc {
+  color: #64748B;
+}
+
+.light-extras-modal .host-shield-badge {
+  background: #EFF6FF;
+}
+
+.light-extras-modal .btn-modal-close {
+  color: #64748B;
+}
+
 .extra-card-box {
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
   border-radius: 12px;
-  padding: 12px;
+  padding: 14px;
+  color: #0F172A;
+}
+
+.extra-card-box .form-input {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 0 !important;
 }
 
 .poll-option-btn {
@@ -5510,18 +5543,26 @@ body,
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 8px 12px;
-  margin-top: 6px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.05);
-  color: #F8FAFC;
+  padding: 10px 12px;
+  margin-top: 4px;
+  border-radius: 10px;
+  border: 1px solid #E2E8F0;
+  background: #FFFFFF;
+  color: #0F172A;
   font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.poll-option-btn:hover {
+  border-color: #93C5FD;
+  background: #F8FAFC;
 }
 
 .poll-option-btn.voted {
-  border-color: #3B82F6;
-  background: rgba(59, 130, 246, 0.22);
+  border-color: #2563EB;
+  background: #EFF6FF;
+  color: #1D4ED8;
   font-weight: 700;
 }

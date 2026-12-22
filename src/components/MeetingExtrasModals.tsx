@@ -48,7 +48,7 @@ export const PollsQAModal: React.FC<{
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="host-controls-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 500 }}>
+      <div className="host-controls-modal light-extras-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 480 }}>
         <div className="host-modal-header">
           <div className="host-header-info">
             <div className="host-shield-badge">
@@ -105,7 +105,7 @@ export const PollsQAModal: React.FC<{
                 <button
                   type="button"
                   className="btn-host-mute-all"
-                  style={{ marginTop: 8, background: '#2563EB' }}
+                  style={{ width: '100%', justifyContent: 'center', marginTop: 4, background: '#2563EB' }}
                   onClick={() => {
                     const opts = optsText.split('\n').map((s) => s.trim()).filter(Boolean);
                     if (newQ.trim() && opts.length >= 2) {
@@ -267,7 +267,7 @@ export const WhiteboardModal: React.FC<{
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="host-controls-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 740 }}>
+      <div className="host-controls-modal light-extras-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 740 }}>
         <div className="host-modal-header">
           <div className="host-header-info">
             <div className="host-shield-badge">
@@ -397,7 +397,7 @@ export const BreakoutRoomsModal: React.FC<{
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="host-controls-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440 }}>
+      <div className="host-controls-modal light-extras-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440 }}>
         <div className="host-modal-header">
           <div className="host-header-info">
             <div className="host-shield-badge">
@@ -550,7 +550,7 @@ export const MeetingRecapModal: React.FC<{
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="host-controls-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 500 }}>
+      <div className="host-controls-modal light-extras-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 480 }}>
         <div className="host-modal-header">
           <div className="host-header-info">
             <div className="host-shield-badge">
