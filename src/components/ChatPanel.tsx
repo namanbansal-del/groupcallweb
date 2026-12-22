@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Send } from 'lucide-react';
-import type { ChatMessage } from '../hooks/useWebGroupCall';
+import { X, Send, Paperclip, FileText } from 'lucide-react';
+import type { ChatFileAttachment, ChatMessage } from '../hooks/useWebGroupCall';
 
 interface ChatPanelProps {
   isOpen: boolean;
   onClose: () => void;
   messages: ChatMessage[];
-  onSend: (text: string) => void;
+  onSend: (text: string, file?: ChatFileAttachment) => void;
   selfId: string;
   isChatDisabled?: boolean;
 }
@@ -44,7 +44,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   isChatDisabled = false,
 }) => {
   const [text, setText] = useState('');
+  const [fileError, setFileError] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (isOpen) endRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -61,6 +63,29 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     setText('');
   };
 
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setFileError(null);
+    const f = e.target.files?.[0];
+    if (!f) return;
+    if (f.size > 2 * 1024 * 1024) {
+      setFileError('File size must be under 2 MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onSend(text.trim() || `Shared a file: ${f.name}`, {
+          name: f.name,
+          type: f.type,
+          dataUrl: reader.result,
+        });
+        setText('');
+      }
+    };
+    reader.readAsDataURL(f);
+    e.target.value = '';
+  };
+
   return (
     <aside className="side-panel" aria-label="In-call messages">
       <div className="side-panel-head">
@@ -69,7 +94,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
           <X size={18} />
         </button>
       </div>
-      <p className="side-panel-note">Messages are only visible to people in the call and disappear when it ends.</p>
+      <p className="side-panel-note">
+        Messages are saved for this room so late joiners can catch up.
+      </p>
       <div className="chat-list">
         {messages.length === 0 && <div className="drawer-empty">No messages yet</div>}
         {messages.map((m) => (
@@ -79,11 +106,55 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
               <span>{new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
             </div>
             <div className="chat-text">{renderMessageWithLinks(m.text)}</div>
+            {m.file && (
+              <div style={{ marginTop: 6 }}>
+                {m.file.type.startsWith('image/') ? (
+                  <a href={m.file.dataUrl} download={m.file.name}>
+                    <img
+                      src={m.file.dataUrl}
+                      alt={m.file.name}
+                      style={{ maxWidth: '100%', borderRadius: 8, marginTop: 4 }}
+                    />
+                  </a>
+                ) : (
+                  <a
+                    href={m.file.dataUrl}
+                    download={m.file.name}
+                    className="chat-link"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}
+                  >
+                    <FileText size={13} />
+                    <span>{m.file.name}</span>
+                  </a>
+                )}
+              </div>
+            )}
           </div>
         ))}
         <div ref={endRef} />
       </div>
+      {fileError && (
+        <div style={{ color: '#F87171', fontSize: 11, padding: '0 14px 6px' }}>{fileError}</div>
+      )}
       <form className="chat-form" onSubmit={submit}>
+        <input
+          ref={fileInputRef}
+          type="file"
+          style={{ display: 'none' }}
+          onChange={handleFileChange}
+          disabled={isChatDisabled}
+        />
+        <button
+          type="button"
+          className="chat-send"
+          style={{ background: '#334155' }}
+          onClick={() => fileInputRef.current?.click()}
+          disabled={isChatDisabled}
+          title="Attach image or file (max 2MB)"
+          aria-label="Attach file"
+        >
+          <Paperclip size={15} />
+        </button>
         <input
           className="form-input"
           value={text}

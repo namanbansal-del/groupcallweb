@@ -1,16 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { MicOff, Hand, MonitorUp, Edit2 } from 'lucide-react';
+import { MicOff, Hand, MonitorUp, Edit2, Pin } from 'lucide-react';
 import type { Participant } from '../types';
 
 interface ParticipantVideoTileProps {
   participant: Participant;
   isLocal?: boolean;
+  isPinned?: boolean;
+  onTogglePin?: () => void;
   onRename?: () => void;
 }
 
 export const ParticipantVideoTile: React.FC<ParticipantVideoTileProps> = ({
   participant,
   isLocal = false,
+  isPinned = false,
+  onTogglePin,
   onRename,
 }) => {
   const { name, isMuted, isCameraOff, isSpeaking, isHandRaised, isScreenSharing, isHost, stream } =
@@ -198,6 +202,21 @@ export const ParticipantVideoTile: React.FC<ParticipantVideoTileProps> = ({
             <MonitorUp size={14} />
             <span>{isLocal ? 'Your Screen' : 'Presenting'}</span>
           </div>
+        )}
+
+        {onTogglePin && (
+          <button
+            type="button"
+            className={`tile-pin-btn ${isPinned ? 'is-pinned' : ''}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onTogglePin();
+            }}
+            title={isPinned ? 'Unpin feed' : 'Pin feed'}
+            aria-label={isPinned ? 'Unpin feed' : 'Pin feed'}
+          >
+            <Pin size={13} />
+          </button>
         )}
       </div>
 

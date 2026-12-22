@@ -1,6 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { CallMode, GroupCallState, HostSettings, Participant } from '../types';
+import type {
+  CallMode,
+  CaptionEntry,
+  GroupCallState,
+  HostSettings,
+  Participant,
+  PollItem,
+  QAItem,
+} from '../types';
 import { VirtualBackgroundProcessor, BackgroundMode } from '../utils/virtualBackground';
+
+export interface ChatFileAttachment {
+  name: string;
+  type: string;
+  dataUrl: string;
+}
 
 export interface ChatMessage {
   id: string;
@@ -8,6 +22,7 @@ export interface ChatMessage {
   name: string;
   text: string;
   ts: number;
+  file?: ChatFileAttachment;
 }
 
 const FALLBACK_ICE_SERVERS: RTCConfiguration = {
@@ -83,6 +98,32 @@ export function useWebGroupCall({
     { socketId: string; userName: string; recordingType?: string }[]
   >([]);
   const [removedNotice, setRemovedNotice] = useState<string | null>(null);
+  const [speakingWhileMuted, setSpeakingWhileMuted] = useState(false);
+  const [noiseCancellation, setNoiseCancellation] = useState(true);
+  const [isWeakNetwork, setIsWeakNetwork] = useState(false);
+  const [audioOnlyMode, setAudioOnlyMode] = useState(false);
+  const [isLocked, setIsLocked] = useState(false);
+  const [polls, setPolls] = useState<PollItem[]>([]);
+  const [questions, setQuestions] = useState<QAItem[]>([]);
+  const [captionsEnabled, setCaptionsEnabled] = useState(false);
+  const [captionLang, setCaptionLang] = useState('en-IN');
+  const [captionsList, setCaptionsList] = useState<CaptionEntry[]>([]);
+  const [breakoutAssignment, setBreakoutAssignment] = useState<{
+    mainRoomCode: string;
+    breakoutRoomCode: string;
+    roomName: string;
+  } | null>(null);
+  const [recordingConsentPrompt, setRecordingConsentPrompt] = useState<{
+    recorderName: string;
+    recordingType: string;
+  } | null>(null);
+  const [declinedRecorderIds, setDeclinedRecorderIds] = useState<string[]>([]);
+  const [activeMicId, setActiveMicId] = useState<string>('');
+  const [activeCamId, setActiveCamId] = useState<string>('');
+  const [ninetyMinWarning, setNinetyMinWarning] = useState<string | null>(null);
+
+  const micAlertCooldownRef = useRef<number>(0);
+  const speechRecRef = useRef<any>(null);
 
   const pushReaction = useCallback((emoji: string, name: string) => {
     const id = `${Date.now()}-${Math.random()}`;
@@ -594,6 +635,14 @@ export function useWebGroupCall({
                 ...prev,
                 localParticipant: { ...prev.localParticipant, isSpeaking },
               }));
+            }
+
+            // Detect speaking while muted (#23)
+            if (stateRef.current.isMuted && avg > 24 && Date.now() - micAlertCooldownRef.current > 6000) {
+              micAlertCooldownRef.current = Date.now();
+              setSpeakingWhileMuted(true);
+            } else if (!stateRef.current.isMuted && speakingWhileMuted) {
+              setSpeakingWhileMuted(false);
             }
           }
 
@@ -2648,6 +2697,15 @@ export function useWebGroupCall({
     const onRecordingStatus = (payload: any = {}) => {
       if (Array.isArray(payload?.activeRecorders)) {
         setRemoteRecorders(payload.activeRecorders);
+        const others = payload.activeRecorders.filter((r: any) => r.socketId !== socket?.id);
+        if (others.length > 0 && payload.isRecording) {
+          setRecordingConsentPrompt({
+            recorderName: others[0].userName || 'Host',
+            recordingType: others[0].recordingType || 'audio',
+          });
+        } else {
+          setRecordingConsentPrompt(null);
+        }
       }
     };
 
@@ -2669,6 +2727,83 @@ export function useWebGroupCall({
     socket.on('hand-raise', onPeerHandRaise);
     socket.on('change-name', onPeerNameChange);
     socket.on('recording-status', onRecordingStatus);
+    socket.on('chat:history', (payload: any) => {
+      if (Array.isArray(payload?.messages)) {
+        setChat(payload.messages);
+      }
+    });
+    socket.on('chat:message', (msg: ChatMessage) => {
+      if (!msg?.id) return;
+      setChat((p) => (p.some((x) => x.id === msg.id) ? p : [...p, msg]));
+      setUnreadChat((c) => c + 1);
+    });
+    socket.on('polls:sync', (payload: any) => {
+      if (Array.isArray(payload?.polls)) setPolls(payload.polls);
+    });
+    socket.on('qa:sync', (payload: any) => {
+      if (Array.isArray(payload?.questions)) setQuestions(payload.questions);
+    });
+    socket.on('room:lock-changed', (payload: any) => {
+      setIsLocked(Boolean(payload?.isLocked));
+      setCallState((prev) => ({
+        ...prev,
+        hostNotification: payload?.isLocked
+          ? 'The host locked this meeting.'
+          : 'The host unlocked this meeting.',
+      }));
+    });
+    socket.on('host:cohost-granted', () => {
+      setCallState((prev) => ({
+        ...prev,
+        isHost: true,
+        localParticipant: { ...prev.localParticipant, isHost: true, isCoHost: true },
+        hostNotification: 'You have been made a Co-Host.',
+      }));
+    });
+    socket.on('peer:cohost-updated', (payload: any) => {
+      if (!payload?.socketId) return;
+      setCallState((prev) => ({
+        ...prev,
+        participants: prev.participants.map((p) =>
+          p.socketId === payload.socketId || p.id === payload.socketId
+            ? { ...p, isHost: true, isCoHost: true }
+            : p
+        ),
+      }));
+    });
+    socket.on('breakout:assigned', (payload: any) => {
+      if (payload?.breakoutRoomCode) {
+        setBreakoutAssignment(payload);
+      }
+    });
+    socket.on('breakout:return', (payload: any) => {
+      setBreakoutAssignment(null);
+      if (payload?.mainRoomCode) {
+        setCallState((prev) => ({
+          ...prev,
+          hostNotification: 'Breakout rooms closed. Returning to main meeting.',
+        }));
+      }
+    });
+    socket.on('caption:line', (payload: any) => {
+      if (!payload?.text) return;
+      const entry: CaptionEntry = {
+        id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        userName: payload.userName || 'Speaker',
+        text: payload.text,
+        lang: payload.lang || 'en-IN',
+        ts: payload.ts || Date.now(),
+      };
+      setCaptionsList((prev) => [...prev.slice(-199), entry]);
+    });
+    socket.on('recording:consent-response', (payload: any) => {
+      if (payload && payload.accepted === false) {
+        const sid = payload.socketId || payload.userId;
+        if (sid) {
+          setDeclinedRecorderIds((prev) => (prev.includes(sid) ? prev : [...prev, sid]));
+        }
+      }
+    });
     // Waiting room events
     socket.on('room:waiting-approval', onWaitingApproval);
     socket.on('room:admitted', onAdmitted);
@@ -2765,7 +2900,7 @@ export function useWebGroupCall({
   }, []);
 
   const sendChat = useCallback(
-    (text: string) => {
+    (text: string, file?: ChatFileAttachment) => {
       if (!stateRef.current.isHost && !stateRef.current.hostSettings.allowChat) {
         setCallState((prev) => ({
           ...prev,
@@ -2780,11 +2915,13 @@ export function useWebGroupCall({
         name: stateRef.current.localParticipant.name,
         text,
         ts: Date.now(),
+        ...(file ? { file } : {}),
       };
       setChat((p) => [...p, m]);
       broadcast({ type: 'chat', ...m });
+      socket?.emit('chat:message', { roomId: stateRef.current.roomId, message: m });
     },
-    [broadcast, currentUser.id]
+    [broadcast, currentUser.id, socket]
   );
 
   const sendReaction = useCallback(
@@ -2977,6 +3114,245 @@ export function useWebGroupCall({
     socket?.emit('recording:stop', { roomId: stateRef.current.roomId });
   }, [socket]);
 
+  // ── Noise Cancellation (#12) ─────────────────────────────────────
+  const toggleNoiseCancellation = useCallback(async () => {
+    const next = !noiseCancellation;
+    setNoiseCancellation(next);
+    const track = localStreamRef.current?.getAudioTracks()[0];
+    if (track && typeof track.applyConstraints === 'function') {
+      await track
+        .applyConstraints({
+          noiseSuppression: next,
+          echoCancellation: next,
+          autoGainControl: next,
+        })
+        .catch(() => {});
+    }
+    setCallState((prev) => ({
+      ...prev,
+      hostNotification: next ? 'Noise cancellation enabled.' : 'Noise cancellation turned off.',
+    }));
+  }, [noiseCancellation]);
+
+  // ── Switch Mic / Camera Mid-Call (#25) ───────────────────────────
+  const switchMicDevice = useCallback(async (deviceId: string) => {
+    setActiveMicId(deviceId);
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          deviceId: { exact: deviceId },
+          noiseSuppression: noiseCancellation,
+          echoCancellation: noiseCancellation,
+          autoGainControl: noiseCancellation,
+        },
+      });
+      const newTrack = s.getAudioTracks()[0];
+      if (!newTrack) return;
+      newTrack.enabled = !stateRef.current.isMuted;
+      if (localStreamRef.current) {
+        localStreamRef.current.getAudioTracks().forEach((t) => {
+          localStreamRef.current?.removeTrack(t);
+          t.stop();
+        });
+        localStreamRef.current.addTrack(newTrack);
+      }
+      peersRef.current.forEach(async (pc) => {
+        const sender = pc.getSenders().find((sd) => sd.track?.kind === 'audio');
+        if (sender) await sender.replaceTrack(newTrack).catch(() => {});
+      });
+      setupAudioDetection(localStreamRef.current || s);
+    } catch {}
+  }, [noiseCancellation, setupAudioDetection]);
+
+  const switchCameraDevice = useCallback(async (deviceId: string) => {
+    setActiveCamId(deviceId);
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({
+        video: { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      });
+      const newTrack = s.getVideoTracks()[0];
+      if (!newTrack) return;
+      rawCameraTrackRef.current = newTrack;
+      if (localStreamRef.current) {
+        localStreamRef.current.getVideoTracks().forEach((t) => {
+          localStreamRef.current?.removeTrack(t);
+          t.stop();
+        });
+        localStreamRef.current.addTrack(newTrack);
+        const refreshed = new MediaStream(localStreamRef.current.getTracks());
+        localStreamRef.current = refreshed;
+        setLocalStream(refreshed);
+        setCallState((prev) => ({
+          ...prev,
+          isCameraOff: false,
+          localParticipant: { ...prev.localParticipant, stream: refreshed, isCameraOff: false },
+        }));
+      }
+      peersRef.current.forEach(async (pc) => {
+        const sender = pc.getSenders().find((sd) => sd.track?.kind === 'video');
+        if (sender) await sender.replaceTrack(newTrack).catch(() => {});
+      });
+    } catch {}
+  }, []);
+
+  // ── Weak-Network Mode (#16) ──────────────────────────────────────
+  const toggleAudioOnlyMode = useCallback(() => {
+    const next = !audioOnlyMode;
+    setAudioOnlyMode(next);
+    if (localStreamRef.current) {
+      localStreamRef.current.getVideoTracks().forEach((t) => {
+        t.enabled = !next && !stateRef.current.isCameraOff;
+      });
+    }
+    setCallState((prev) => ({
+      ...prev,
+      hostNotification: next
+        ? 'Weak-network mode: switched to audio only.'
+        : 'Video resumed.',
+    }));
+  }, [audioOnlyMode]);
+
+  useEffect(() => {
+    if (callState.status !== 'joined') return;
+    const id = window.setInterval(async () => {
+      try {
+        const conn = (navigator as any).connection;
+        if (conn && (conn.effectiveType === '2g' || conn.effectiveType === 'slow-2g' || (conn.downlink && conn.downlink < 0.4))) {
+          setIsWeakNetwork(true);
+          return;
+        }
+        let weak = false;
+        for (const pc of peersRef.current.values()) {
+          const stats = await pc.getStats();
+          stats.forEach((report) => {
+            if (report.type === 'candidate-pair' && report.state === 'succeeded' && report.currentRoundTripTime > 0.65) {
+              weak = true;
+            }
+          });
+        }
+        setIsWeakNetwork(weak);
+      } catch {}
+    }, 6000);
+    return () => window.clearInterval(id);
+  }, [callState.status]);
+
+  // ── 90-Minute Free Meeting Timer Warning (#15) ───────────────────
+  useEffect(() => {
+    if (callState.status !== 'joined') {
+      setNinetyMinWarning(null);
+      return;
+    }
+    if (callState.durationSec >= 5400) {
+      setNinetyMinWarning('90-minute free meeting limit reached.');
+    } else if (callState.durationSec >= 5100) {
+      const minsLeft = Math.max(1, Math.ceil((5400 - callState.durationSec) / 60));
+      setNinetyMinWarning(`Free meeting ends in ${minsLeft} minute${minsLeft === 1 ? '' : 's'} (90-min limit).`);
+    }
+  }, [callState.status, callState.durationSec]);
+
+  // ── Live Captions & Transcript (#9, #18) ─────────────────────────
+  const toggleCaptions = useCallback((forceState?: boolean) => {
+    const next = typeof forceState === 'boolean' ? forceState : !captionsEnabled;
+    setCaptionsEnabled(next);
+    if (!next) {
+      try {
+        speechRecRef.current?.stop();
+      } catch {}
+      speechRecRef.current = null;
+      return;
+    }
+    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setCallState((prev) => ({
+        ...prev,
+        hostNotification: 'Live captions require Chrome or Edge speech recognition support.',
+      }));
+      setCaptionsEnabled(false);
+      return;
+    }
+    try {
+      const rec = new SpeechRec();
+      rec.continuous = true;
+      rec.interimResults = false;
+      rec.lang = captionLang;
+      rec.onresult = (event: any) => {
+        const last = event.results[event.results.length - 1];
+        const text = last?.[0]?.transcript?.trim();
+        if (!text || stateRef.current.isMuted) return;
+        const entry: CaptionEntry = {
+          id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          userName: stateRef.current.localParticipant.name,
+          text,
+          lang: captionLang,
+          ts: Date.now(),
+        };
+        setCaptionsList((prev) => [...prev.slice(-199), entry]);
+        socket?.emit('caption:line', { roomId: stateRef.current.roomId, text, lang: captionLang });
+      };
+      rec.onend = () => {
+        if (speechRecRef.current === rec) {
+          try { rec.start(); } catch {}
+        }
+      };
+      rec.start();
+      speechRecRef.current = rec;
+    } catch {}
+  }, [captionLang, captionsEnabled, socket]);
+
+  // ── Co-Host, Lock, Link Controls, Polls, Q&A, Breakout, Consent ──
+  const makeCoHost = useCallback((targetSocketId: string) => {
+    socket?.emit('make-cohost', { targetSocketId });
+  }, [socket]);
+
+  const toggleLockRoom = useCallback(() => {
+    const next = !isLocked;
+    setIsLocked(next);
+    socket?.emit('host:lock-room', { roomId: stateRef.current.roomId, locked: next });
+  }, [isLocked, socket]);
+
+  const updateLinkSettings = useCallback((expiresInMinutes: number, oneTimeLink: boolean) => {
+    socket?.emit('host:link-settings', {
+      roomId: stateRef.current.roomId,
+      expiresInMinutes,
+      oneTimeLink,
+    });
+  }, [socket]);
+
+  const createPoll = useCallback((question: string, options: string[]) => {
+    socket?.emit('poll:create', { roomId: stateRef.current.roomId, question, options });
+  }, [socket]);
+
+  const votePoll = useCallback((pollId: string, optionId: string) => {
+    socket?.emit('poll:vote', { roomId: stateRef.current.roomId, pollId, optionId });
+  }, [socket]);
+
+  const askQuestion = useCallback((text: string) => {
+    socket?.emit('qa:ask', { roomId: stateRef.current.roomId, text });
+  }, [socket]);
+
+  const upvoteQuestion = useCallback((questionId: string) => {
+    socket?.emit('qa:upvote', { roomId: stateRef.current.roomId, questionId });
+  }, [socket]);
+
+  const openBreakoutRooms = useCallback((assignments: { socketId: string; breakoutRoomCode: string; roomName: string }[]) => {
+    socket?.emit('breakout:open', { roomId: stateRef.current.roomId, assignments });
+  }, [socket]);
+
+  const closeBreakoutRooms = useCallback((mainRoomCode?: string) => {
+    socket?.emit('breakout:close', { mainRoomCode: mainRoomCode || stateRef.current.roomId });
+  }, [socket]);
+
+  const respondRecordingConsent = useCallback((accepted: boolean) => {
+    setRecordingConsentPrompt(null);
+    socket?.emit('recording:consent-response', { roomId: stateRef.current.roomId, accepted });
+    if (!accepted) {
+      setCallState((prev) => ({
+        ...prev,
+        hostNotification: 'You declined recording. Your stream will be excluded.',
+      }));
+    }
+  }, [socket]);
+
   // Keep refs to late-defined callbacks so socket listeners can call them safely
   toggleScreenShareRef.current = toggleScreenShare;
   leaveGroupCallRef.current = leaveGroupCall;
@@ -2991,6 +3367,41 @@ export function useWebGroupCall({
     clearRemovedNotice: () => setRemovedNotice(null),
     notifyRecordingStart,
     notifyRecordingStop,
+    speakingWhileMuted,
+    dismissMicAlert: () => setSpeakingWhileMuted(false),
+    noiseCancellation,
+    toggleNoiseCancellation,
+    activeMicId,
+    activeCamId,
+    switchMicDevice,
+    switchCameraDevice,
+    isWeakNetwork,
+    audioOnlyMode,
+    toggleAudioOnlyMode,
+    isLocked,
+    toggleLockRoom,
+    updateLinkSettings,
+    polls,
+    questions,
+    createPoll,
+    votePoll,
+    askQuestion,
+    upvoteQuestion,
+    captionsEnabled,
+    captionLang,
+    setCaptionLang,
+    captionsList,
+    toggleCaptions,
+    breakoutAssignment,
+    openBreakoutRooms,
+    closeBreakoutRooms,
+    recordingConsentPrompt,
+    declinedRecorderIds,
+    respondRecordingConsent,
+    ninetyMinWarning,
+    dismissNinetyMinWarning: () => setNinetyMinWarning(null),
+    makeCoHost,
+    socket,
     joinGroupCall,
     leaveGroupCall,
     changeName,

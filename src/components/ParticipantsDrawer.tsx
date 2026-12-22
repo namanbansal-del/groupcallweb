@@ -18,6 +18,7 @@ interface ParticipantsDrawerProps {
   onAdmit?: (socketId: string) => void;
   onDeny?: (socketId: string) => void;
   onMakeHost?: (socketId: string) => void;
+  onMakeCoHost?: (socketId: string) => void;
 }
 
 export const ParticipantsDrawer: React.FC<ParticipantsDrawerProps> = ({
@@ -36,6 +37,7 @@ export const ParticipantsDrawer: React.FC<ParticipantsDrawerProps> = ({
   onAdmit,
   onDeny,
   onMakeHost,
+  onMakeCoHost,
 }) => {
   const [search, setSearch] = useState('');
   const [confirmAction, setConfirmAction] = useState<{
@@ -260,6 +262,17 @@ export const ParticipantsDrawer: React.FC<ParticipantsDrawerProps> = ({
                     {/* Host Participant Action Buttons */}
                     {isHost && !isLocal && (
                       <div className="host-row-actions">
+                        {onMakeCoHost && !p.isHost && (
+                          <button
+                            type="button"
+                            className="btn-host-action"
+                            style={{ background: 'rgba(59,130,246,0.12)', color: '#2563EB' }}
+                            onClick={() => onMakeCoHost(p.socketId || p.id)}
+                            title={`Make ${p.name} Co-Host`}
+                          >
+                            <Shield size={13} />
+                          </button>
+                        )}
                         {onMakeHost && !p.isHost && (
                           <button
                             type="button"

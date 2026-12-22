@@ -21,6 +21,8 @@ import {
   Square,
   Volume2,
   Shield,
+  Share2,
+  SlidersHorizontal,
 } from 'lucide-react';
 import type { Participant } from '../types';
 import { useWebGroupCall } from '../hooks/useWebGroupCall';
@@ -34,12 +36,19 @@ import { ReactionPicker, ReactionsOverlay } from './ReactionsOverlay';
 import { VirtualBackgroundModal } from './VirtualBackgroundModal';
 import { MoreOptionsModal } from './MoreOptionsModal';
 import { HostControlsModal } from './HostControlsModal';
+import {
+  PollsQAModal,
+  WhiteboardModal,
+  BreakoutRoomsModal,
+  MeetingRecapModal,
+} from './MeetingExtrasModals';
 
 interface ActiveCallProps {
   call: ReturnType<typeof useWebGroupCall>;
+  serverUrl?: string;
 }
 
-export const ActiveCall: React.FC<ActiveCallProps> = ({ call }) => {
+export const ActiveCall: React.FC<ActiveCallProps> = ({ call, serverUrl = '' }) => {
   const {
     callState,
     localStream,
@@ -71,6 +80,41 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call }) => {
     remoteRecorders,
     notifyRecordingStart,
     notifyRecordingStop,
+    speakingWhileMuted,
+    dismissMicAlert,
+    noiseCancellation,
+    toggleNoiseCancellation,
+    activeMicId,
+    activeCamId,
+    switchMicDevice,
+    switchCameraDevice,
+    isWeakNetwork,
+    audioOnlyMode,
+    toggleAudioOnlyMode,
+    isLocked,
+    toggleLockRoom,
+    updateLinkSettings,
+    polls,
+    questions,
+    createPoll,
+    votePoll,
+    askQuestion,
+    upvoteQuestion,
+    captionsEnabled,
+    captionLang,
+    setCaptionLang,
+    captionsList,
+    toggleCaptions,
+    breakoutAssignment,
+    openBreakoutRooms,
+    closeBreakoutRooms,
+    recordingConsentPrompt,
+    declinedRecorderIds,
+    respondRecordingConsent,
+    ninetyMinWarning,
+    dismissNinetyMinWarning,
+    makeCoHost,
+    socket,
   } = call;
 
   const {
@@ -95,6 +139,43 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call }) => {
   const [isHostControlsOpen, setIsHostControlsOpen] = useState(false);
   const [pinnedId, setPinnedId] = useState<string | null>(null);
   const [audioBlocked, setAudioBlocked] = useState(false);
+  const [isPollsOpen, setIsPollsOpen] = useState(false);
+  const [isWhiteboardOpen, setIsWhiteboardOpen] = useState(false);
+  const [isBreakoutOpen, setIsBreakoutOpen] = useState(false);
+  const [isRecapOpen, setIsRecapOpen] = useState(false);
+  const [isDeviceSwitcherOpen, setIsDeviceSwitcherOpen] = useState(false);
+  const [micList, setMicList] = useState<MediaDeviceInfo[]>([]);
+  const [camList, setCamList] = useState<MediaDeviceInfo[]>([]);
+
+  useEffect(() => {
+    if (!isDeviceSwitcherOpen || !navigator.mediaDevices?.enumerateDevices) return;
+    navigator.mediaDevices.enumerateDevices().then((devs) => {
+      setMicList(devs.filter((d) => d.kind === 'audioinput'));
+      setCamList(devs.filter((d) => d.kind === 'videoinput'));
+    }).catch(() => {});
+  }, [isDeviceSwitcherOpen]);
+
+  const handleTogglePiP = async () => {
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+        return;
+      }
+      const videos = Array.from(document.querySelectorAll('video')).filter(
+        (v) => v.readyState >= 2 && v.videoWidth > 0 && !v.paused
+      );
+      const target = videos[0];
+      if (target && typeof target.requestPictureInPicture === 'function') {
+        await target.requestPictureInPicture();
+      }
+    } catch {}
+  };
+
+  const handleShareWhatsApp = () => {
+    const url = `${window.location.origin}/?room=${callState.roomId}`;
+    const text = `Join my GroupCall 50 Web video meeting!\nRoom: ${callState.roomId}\nLink: ${url}`;
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+  };
 
   // Keyboard shortcuts (Meet-style: Ctrl/Cmd+D mic, Ctrl/Cmd+E camera)
   useEffect(() => {
@@ -311,6 +392,94 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call }) => {
         </div>
       )}
 
+      {/* Mic Alert Popup when speaking while muted (#23) */}
+      {speakingWhileMuted && callState.isMuted && (
+        <div className="mic-muted-alert-popup" role="alert">
+          <span>Are you talking? Your mic is muted.</span>
+          <button
+            type="button"
+            className="btn-knock-admit"
+            onClick={() => {
+              dismissMicAlert();
+              toggleMute();
+            }}
+          >
+            Unmute
+          </button>
+          <button type="button" className="btn-close-notify" onClick={dismissMicAlert}>
+            <X size={13} />
+          </button>
+        </div>
+      )}
+
+      {/* Weak-Network Warning Banner (#16) */}
+      {isWeakNetwork && (
+        <div className="host-notification-banner" style={{ background: '#78350F', borderColor: '#F59E0B' }}>
+          <span>Poor connection detected.</span>
+          <button
+            type="button"
+            className="btn-knock-admit"
+            style={{ marginLeft: 8 }}
+            onClick={toggleAudioOnlyMode}
+          >
+            {audioOnlyMode ? 'Resume Video' : 'Switch to Audio Only'}
+          </button>
+        </div>
+      )}
+
+      {/* 90-Minute Free Limit Warning (#15) */}
+      {ninetyMinWarning && (
+        <div className="host-notification-banner" style={{ background: '#1E3A8A', borderColor: '#60A5FA' }}>
+          <span>{ninetyMinWarning}</span>
+          <button type="button" className="btn-close-notify" onClick={dismissNinetyMinWarning}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {/* Recording Consent Prompt (#21) */}
+      {recordingConsentPrompt && (
+        <div className="host-knock-banner" style={{ top: 76 }}>
+          <div className="host-knock-card">
+            <div className="host-knock-info">
+              <div className="host-knock-text">
+                <span className="host-knock-name">
+                  {recordingConsentPrompt.recorderName} started recording
+                </span>
+                <span className="host-knock-sub">
+                  Do you consent to being included in this {recordingConsentPrompt.recordingType} recording?
+                </span>
+              </div>
+            </div>
+            <div className="host-knock-actions">
+              <button
+                type="button"
+                className="btn-knock-deny"
+                onClick={() => respondRecordingConsent(false)}
+              >
+                Decline
+              </button>
+              <button
+                type="button"
+                className="btn-knock-admit"
+                onClick={() => respondRecordingConsent(true)}
+              >
+                Accept
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Breakout Room Assignment Notice (#7) */}
+      {breakoutAssignment && (
+        <div className="host-notification-banner" style={{ background: '#312E81', borderColor: '#818CF8' }}>
+          <span>
+            Assigned to <strong>{breakoutAssignment.roomName}</strong> ({breakoutAssignment.breakoutRoomCode})
+          </span>
+        </div>
+      )}
+
       {/* Host Admit/Deny Floating Banner (Google Meet style) */}
       {callState.isHost && (callState.knockRequests || []).length > 0 && (
         <div className="host-knock-banner">
@@ -491,6 +660,8 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call }) => {
                   <ParticipantVideoTile
                     participant={allUsers.find((u) => u.id === pinnedId)!}
                     isLocal={pinnedId === callState.localParticipant.id}
+                    isPinned={true}
+                    onTogglePin={() => setPinnedId(null)}
                     onRename={handleOpenRename}
                   />
                 </div>
@@ -507,6 +678,8 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call }) => {
                       <ParticipantVideoTile
                         participant={u}
                         isLocal={u.id === callState.localParticipant.id}
+                        isPinned={false}
+                        onTogglePin={() => setPinnedId(u.id)}
                         onRename={handleOpenRename}
                       />
                     </div>
@@ -527,6 +700,8 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call }) => {
                   <ParticipantVideoTile
                     participant={user}
                     isLocal={user.id === callState.localParticipant.id}
+                    isPinned={pinnedId === user.id}
+                    onTogglePin={() => setPinnedId(pinnedId === user.id ? null : user.id)}
                     onRename={handleOpenRename}
                   />
                 </div>
@@ -534,6 +709,43 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call }) => {
             </div>
           )}
         </div>
+
+        {/* Live Captions Overlay (#9, #18) */}
+        {captionsEnabled && (
+          <div className="live-captions-overlay">
+            <div className="live-captions-header">
+              <span>Live Captions</span>
+              <select
+                aria-label="Caption language"
+                value={captionLang}
+                onChange={(e) => {
+                  setCaptionLang(e.target.value);
+                  toggleCaptions(false);
+                  setTimeout(() => toggleCaptions(true), 120);
+                }}
+                className="captions-lang-select"
+              >
+                <option value="en-IN">English (India)</option>
+                <option value="en-US">English (US)</option>
+                <option value="hi-IN">Hindi (हिन्दी)</option>
+                <option value="ta-IN">Tamil (தமிழ்)</option>
+                <option value="te-IN">Telugu (తెలుగు)</option>
+                <option value="bn-IN">Bengali (বাংলা)</option>
+                <option value="mr-IN">Marathi (मराठी)</option>
+              </select>
+            </div>
+            <div className="live-captions-text">
+              {captionsList.length > 0 ? (
+                <>
+                  <strong>{captionsList[captionsList.length - 1].userName}: </strong>
+                  <span>{captionsList[captionsList.length - 1].text}</span>
+                </>
+              ) : (
+                <span style={{ color: '#94A3B8' }}>Listening for speech…</span>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Next Page Arrow */}
         {!isAnyScreenSharing && safePage < totalPages - 1 && (
@@ -607,9 +819,29 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call }) => {
             {copiedRoom ? <Check size={12} color="#10B981" /> : <Copy size={12} />}
             <span className="dock-copy-label">{copiedRoom ? 'Copied' : 'Copy'}</span>
           </button>
+          <button
+            type="button"
+            className="btn-dock-copy"
+            style={{ background: 'rgba(22, 163, 74, 0.25)', color: '#4ADE80' }}
+            onClick={handleShareWhatsApp}
+            title="Share invite via WhatsApp"
+          >
+            <Share2 size={12} />
+            <span className="dock-copy-label">WhatsApp</span>
+          </button>
         </div>
 
         <div className="dock-container">
+          {/* In-Call Device Switcher (#25) */}
+          <button
+            type="button"
+            className={`dock-btn dock-btn-desktop-only ${isDeviceSwitcherOpen ? 'dock-btn-active' : ''}`}
+            onClick={() => setIsDeviceSwitcherOpen((v) => !v)}
+            title="Switch Mic or Camera"
+          >
+            <SlidersHorizontal size={18} />
+            <span className="dock-btn-label">Devices</span>
+          </button>
           {/* Mute Mic */}
           <button
             type="button"
@@ -872,6 +1104,7 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call }) => {
         onAdmit={admitParticipant}
         onDeny={denyParticipant}
         onMakeHost={makeHost}
+        onMakeCoHost={makeCoHost}
       />
 
       {/* Change Name Modal Dialog */}
@@ -966,6 +1199,94 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call }) => {
         onUpdateSettings={hostUpdateSettings}
         onMuteAll={hostMuteAll}
         participantCount={allUsers.length}
+        isLocked={isLocked}
+        onToggleLock={toggleLockRoom}
+        onUpdateLinkSettings={updateLinkSettings}
+      />
+
+      {/* In-Call Device Switcher Popover (#25) */}
+      {isDeviceSwitcherOpen && (
+        <div className="modal-backdrop" onClick={() => setIsDeviceSwitcherOpen(false)}>
+          <div className="host-controls-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 420 }}>
+            <div className="host-modal-header">
+              <h2 className="host-modal-title">Switch Mic &amp; Camera</h2>
+              <button type="button" className="btn-modal-close" onClick={() => setIsDeviceSwitcherOpen(false)}>
+                <X size={18} />
+              </button>
+            </div>
+            <div className="auth-field-group" style={{ marginBottom: 12 }}>
+              <label>Microphone</label>
+              <select
+                className="auth-country-select"
+                style={{ width: '100%' }}
+                value={activeMicId}
+                onChange={(e) => switchMicDevice(e.target.value)}
+              >
+                {micList.map((d, i) => (
+                  <option key={d.deviceId || i} value={d.deviceId}>
+                    {d.label || `Microphone ${i + 1}`}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="auth-field-group">
+              <label>Camera</label>
+              <select
+                className="auth-country-select"
+                style={{ width: '100%' }}
+                value={activeCamId}
+                onChange={(e) => switchCameraDevice(e.target.value)}
+              >
+                {camList.map((d, i) => (
+                  <option key={d.deviceId || i} value={d.deviceId}>
+                    {d.label || `Camera ${i + 1}`}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Polls & Q&A, Whiteboard, Breakout Rooms & Recap Modals */}
+      <PollsQAModal
+        isOpen={isPollsOpen}
+        onClose={() => setIsPollsOpen(false)}
+        isHost={callState.isHost}
+        selfId={callState.localParticipant.id}
+        polls={polls}
+        questions={questions}
+        onCreatePoll={createPoll}
+        onVotePoll={votePoll}
+        onAskQuestion={askQuestion}
+        onUpvoteQuestion={upvoteQuestion}
+      />
+
+      <WhiteboardModal
+        isOpen={isWhiteboardOpen}
+        onClose={() => setIsWhiteboardOpen(false)}
+        socket={socket}
+        roomId={callState.roomId}
+      />
+
+      <BreakoutRoomsModal
+        isOpen={isBreakoutOpen}
+        onClose={() => setIsBreakoutOpen(false)}
+        participants={callState.participants}
+        mainRoomId={callState.roomId}
+        onOpenBreakout={openBreakoutRooms}
+        onCloseBreakout={() => closeBreakoutRooms(callState.roomId || undefined)}
+      />
+
+      <MeetingRecapModal
+        isOpen={isRecapOpen}
+        onClose={() => setIsRecapOpen(false)}
+        roomId={callState.roomId}
+        serverUrl={serverUrl}
+        durationSec={callState.durationSec}
+        participants={allUsers}
+        chat={chat}
+        captions={captionsList}
       />
 
       {/* More Options Modal (Three Dots Menu for Mobile & Desktop) */}
@@ -979,18 +1300,24 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call }) => {
         onStartScreenRecord={async () => {
           const res = await notifyRecordingStart('screen');
           if (!res.ok) return;
+          const allowedPeers = allUsers.filter(
+            (u) => !declinedRecorderIds.includes(u.socketId || u.id)
+          );
           startScreenRecording({
             localStream,
-            participants: allUsers,
+            participants: allowedPeers,
             roomId: callState.roomId,
           });
         }}
         onStartAudioRecord={async () => {
           const res = await notifyRecordingStart('audio');
           if (!res.ok) return;
+          const allowedPeers = allUsers.filter(
+            (u) => !declinedRecorderIds.includes(u.socketId || u.id)
+          );
           startAudioRecording({
             localStream,
-            participants: allUsers,
+            participants: allowedPeers,
             roomId: callState.roomId,
           });
         }}
@@ -1014,6 +1341,17 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call }) => {
         isHost={callState.isHost}
         canRecord={Boolean(callState.hostSettings.allowRecording)}
         onOpenHostControls={() => setIsHostControlsOpen(true)}
+        onOpenPollsQA={() => setIsPollsOpen(true)}
+        onOpenWhiteboard={() => setIsWhiteboardOpen(true)}
+        onOpenBreakout={() => setIsBreakoutOpen(true)}
+        onOpenRecap={() => setIsRecapOpen(true)}
+        captionsEnabled={captionsEnabled}
+        onToggleCaptions={() => toggleCaptions()}
+        noiseCancellation={noiseCancellation}
+        onToggleNoiseCancellation={toggleNoiseCancellation}
+        onTogglePiP={handleTogglePiP}
+        isLocked={isLocked}
+        onToggleLock={toggleLockRoom}
       />
     </div>
   );

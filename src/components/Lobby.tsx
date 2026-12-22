@@ -12,9 +12,11 @@ import {
   LogOut,
   Volume2,
   FlipHorizontal2,
+  Calendar,
 } from 'lucide-react';
 import type { CallMode } from '../types';
 import { AuthModal, type AuthUser } from './AuthModal';
+import { ScheduleMeetingModal } from './ScheduleMeetingModal';
 
 interface LobbyProps {
   onJoin: (
@@ -156,6 +158,7 @@ export const Lobby: React.FC<LobbyProps> = ({
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [permissionBanner, setPermissionBanner] = useState<string | null>(null);
   const [showServerConfig, setShowServerConfig] = useState(false);
+  const [showScheduleModal, setShowScheduleModal] = useState(false);
   const [customServerUrl, setCustomServerUrl] = useState(serverUrl);
   const [isJoining, setIsJoining] = useState(false);
 
@@ -827,6 +830,15 @@ export const Lobby: React.FC<LobbyProps> = ({
                   <span>Sign In / Sign Up (Optional)</span>
                 </button>
               )}
+
+              <button
+                type="button"
+                className="lobby-secondary-auth-btn"
+                onClick={() => setShowScheduleModal(true)}
+              >
+                <Calendar size={15} />
+                <span>Schedule Meeting &amp; Calendar Invite</span>
+              </button>
             </form>
 
             {/* Server Connection Status Bar */}
@@ -894,6 +906,13 @@ export const Lobby: React.FC<LobbyProps> = ({
         onClose={() => setShowAuthModal(false)}
         serverUrl={serverUrl}
         onAuthSuccess={handleAuthSuccess}
+      />
+
+      {/* Schedule Meeting Modal (#13) */}
+      <ScheduleMeetingModal
+        isOpen={showScheduleModal}
+        onClose={() => setShowScheduleModal(false)}
+        defaultRoomId={roomId}
       />
     </div>
   );

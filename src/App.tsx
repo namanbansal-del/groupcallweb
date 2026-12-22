@@ -155,7 +155,7 @@ export function App() {
         </div>
       )}
       {isInCall ? (
-        <ActiveCall call={call} />
+        <ActiveCall call={call} serverUrl={serverUrl} />
       ) : isWaitingApproval ? (
         <WaitingApprovalScreen
           status={call.callState.status as 'waiting_approval' | 'denied'}

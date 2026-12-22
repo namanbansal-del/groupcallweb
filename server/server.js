@@ -50,7 +50,12 @@ const DEFAULT_ICE_SERVERS = [
 // Room & Socket State
 const rooms = new Map(); // roomCode -> Map<socketId, { socketId, userId, userName, isMuted, isCameraOff }>
 const socketMeta = new Map(); // socketId -> { roomCode, userId, userName }
-const roomMeta = new Map(); // roomCode -> { hostSocketId, requireApprovalToJoin, pendingKnocks: Map<socketId, { socketId, userId, userName, payload }> }
+const roomMeta = new Map(); // roomCode -> { hostSocketId, coHostSocketIds, isLocked, linkExpiresAt, oneTimeLink, ... }
+const roomChats = new Map(); // roomCode -> Array<ChatMessage>
+const roomAttendance = new Map(); // roomCode -> Array<{ userId, userName, joinTime, leaveTime }>
+const roomPolls = new Map(); // roomCode -> Array<Poll>
+const roomQuestions = new Map(); // roomCode -> Array<Question>
+const graceTimers = new Map(); // `${roomCode}:${userId}` -> timeoutId
 
 // In-Memory User Auth Store & OTP Store
 const usersByPhone = new Map(); // phone -> { id, name, phone, password, createdAt }
@@ -307,7 +312,16 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // 3. GET /api/rooms/:code
+  // 3. GET /api/rooms/:code/attendance
+  if (url.pathname.startsWith('/api/rooms/') && url.pathname.endsWith('/attendance')) {
+    const code = decodeURIComponent(url.pathname.replace('/api/rooms/', '').replace('/attendance', '')).toUpperCase();
+    const records = roomAttendance.get(code) || [];
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ roomCode: code, records }));
+    return;
+  }
+
+  // 4. GET /api/rooms/:code
   if (url.pathname.startsWith('/api/rooms/')) {
     const code = decodeURIComponent(url.pathname.replace('/api/rooms/', '')).toUpperCase();
     const userMap = rooms.get(code);
@@ -377,7 +391,12 @@ function registerSocketHandlers(namespace) {
       if (!meta) {
         meta = {
           hostSocketId: hostSecret ? socket.id : null,
+          coHostSocketIds: new Set(),
           hostSecret: hostSecret || null,
+          isLocked: false,
+          linkExpiresAt: null,
+          oneTimeLink: false,
+          oneTimeUsed: false,
           requireApprovalToJoin: true, // Waiting Room ON by default matching HostControlsModal
           allowRecording: false,
           settings: {
@@ -399,6 +418,7 @@ function registerSocketHandlers(namespace) {
         roomMeta.set(roomCode, meta);
       } else {
         if (!meta.startedAt) meta.startedAt = Date.now();
+        if (!meta.coHostSocketIds) meta.coHostSocketIds = new Set();
         if (!meta.kickedUsers) meta.kickedUsers = new Set();
         if (!meta.activeRecorders) meta.activeRecorders = new Map();
         if (!meta.settings) {
@@ -427,8 +447,44 @@ function registerSocketHandlers(namespace) {
 
       const isVerifiedHost = Boolean(
         meta.hostSocketId === socket.id ||
+        meta.coHostSocketIds?.has(socket.id) ||
         (hostSecret && meta.hostSecret && hostSecret === meta.hostSecret)
       );
+
+      // Cancel any pending smooth-reconnect grace timer for this user
+      const graceKey = `${roomCode}:${userId}`;
+      if (graceTimers.has(graceKey)) {
+        clearTimeout(graceTimers.get(graceKey));
+        graceTimers.delete(graceKey);
+      }
+
+      // Enforce room lock, link expiry, and one-time link (Suggestions #22, #26)
+      if (!isVerifiedHost && !isAdmitted) {
+        if (meta.isLocked) {
+          socket.emit('room:denied', { roomCode, reason: 'This meeting is locked by the host.' });
+          if (typeof ackCallback === 'function') {
+            ackCallback({ ok: false, status: 'denied', reason: 'This meeting is locked by the host.' });
+          }
+          return;
+        }
+        if (meta.linkExpiresAt && Date.now() > meta.linkExpiresAt) {
+          socket.emit('room:denied', { roomCode, reason: 'This meeting link has expired.' });
+          if (typeof ackCallback === 'function') {
+            ackCallback({ ok: false, status: 'denied', reason: 'This meeting link has expired.' });
+          }
+          return;
+        }
+        if (meta.oneTimeLink && meta.oneTimeUsed) {
+          socket.emit('room:denied', { roomCode, reason: 'This one-time invite link has already been used.' });
+          if (typeof ackCallback === 'function') {
+            ackCallback({ ok: false, status: 'denied', reason: 'This one-time invite link has already been used.' });
+          }
+          return;
+        }
+        if (meta.oneTimeLink) {
+          meta.oneTimeUsed = true;
+        }
+      }
 
       // If user was kicked by host and not re-admitted, require host approval (knock) or deny
       if (meta.kickedUsers.has(userId) && !isAdmitted && !isVerifiedHost) {
@@ -542,14 +598,37 @@ function registerSocketHandlers(namespace) {
       room.set(socket.id, participant);
       socketMeta.set(socket.id, { roomCode, userId, userName });
 
+      // Record attendance (Suggestion #20)
+      if (!roomAttendance.has(roomCode)) roomAttendance.set(roomCode, []);
+      const attList = roomAttendance.get(roomCode);
+      const openRecord = attList.find((a) => a.userId === userId && !a.leaveTime);
+      if (!openRecord) {
+        attList.push({ userId, userName, joinTime: Date.now(), leaveTime: null });
+      }
+
+      // Send persistent chat history, polls & Q&A to joiner (Suggestions #8, #17)
+      const chatHistory = roomChats.get(roomCode) || [];
+      if (chatHistory.length > 0) {
+        socket.emit('chat:history', { messages: chatHistory });
+      }
+      const polls = roomPolls.get(roomCode) || [];
+      if (polls.length > 0) {
+        socket.emit('polls:sync', { polls });
+      }
+      const questions = roomQuestions.get(roomCode) || [];
+      if (questions.length > 0) {
+        socket.emit('qa:sync', { questions });
+      }
+
       // A. Standard event to joiner
       socket.emit('all-users', {
         users: existingUsers,
         startedAt: meta.startedAt,
         hostSocketId: meta.hostSocketId,
+        isLocked: meta.isLocked,
         settings: meta.settings,
         activeRecorders: Array.from(meta.activeRecorders?.values() || []),
-        myInfo: { isHost: meta.hostSocketId === socket.id },
+        myInfo: { isHost: meta.hostSocketId === socket.id || meta.coHostSocketIds?.has(socket.id) },
       });
       // B. Backward-compatible event to joiner
       socket.emit('room:peers', {
@@ -1151,44 +1230,243 @@ function registerSocketHandlers(namespace) {
       console.log(`[Host Transfer] ${socket.id} transferred host to ${targetUser.userName} (${targetSocketId}) in '${meta.roomCode}'`);
     });
 
-    // ── 7. LEAVE / DISCONNECT (Ghost Participant Cleanup) ──────────
-    const handleLeave = () => {
+    // ── Co-Host Assignment (Suggestion #1) ──────────────────────────
+    socket.on('make-cohost', (payload = {}) => {
+      const targetSocketId = payload.targetSocketId || payload.targetId;
       const meta = socketMeta.get(socket.id);
-      if (!meta) return;
-      const { roomCode, userName, userId } = meta;
-      const room = rooms.get(roomCode);
+      if (!meta || !targetSocketId) return;
+      const rMeta = roomMeta.get(meta.roomCode);
+      if (!rMeta || rMeta.hostSocketId !== socket.id) return;
+      if (!rMeta.coHostSocketIds) rMeta.coHostSocketIds = new Set();
+      rMeta.coHostSocketIds.add(targetSocketId);
+      const targetSocket = io.of('/').sockets.get(targetSocketId) || io.of('/call').sockets.get(targetSocketId);
+      if (targetSocket) {
+        targetSocket.emit('host:cohost-granted', { roomCode: meta.roomCode });
+      }
+      io.of('/').to(meta.roomCode).emit('peer:cohost-updated', { socketId: targetSocketId, isCoHost: true });
+      io.of('/call').to(meta.roomCode).emit('peer:cohost-updated', { socketId: targetSocketId, isCoHost: true });
+    });
 
+    // ── Lock / Unlock Meeting & Room Link Controls (#22, #26) ───────
+    socket.on('host:lock-room', (payload = {}) => {
+      const meta = socketMeta.get(socket.id);
+      const roomCode = (payload.roomId || meta?.roomCode || '').toUpperCase();
+      if (!roomCode) return;
+      const rMeta = roomMeta.get(roomCode);
+      if (!rMeta || (rMeta.hostSocketId !== socket.id && !rMeta.coHostSocketIds?.has(socket.id))) return;
+      rMeta.isLocked = Boolean(payload.locked);
+      io.of('/').to(roomCode).emit('room:lock-changed', { isLocked: rMeta.isLocked });
+      io.of('/call').to(roomCode).emit('room:lock-changed', { isLocked: rMeta.isLocked });
+    });
+
+    socket.on('host:link-settings', (payload = {}) => {
+      const meta = socketMeta.get(socket.id);
+      const roomCode = (payload.roomId || meta?.roomCode || '').toUpperCase();
+      if (!roomCode) return;
+      const rMeta = roomMeta.get(roomCode);
+      if (!rMeta || (rMeta.hostSocketId !== socket.id && !rMeta.coHostSocketIds?.has(socket.id))) return;
+      if (typeof payload.expiresInMinutes === 'number') {
+        rMeta.linkExpiresAt = payload.expiresInMinutes > 0 ? Date.now() + payload.expiresInMinutes * 60000 : null;
+      }
+      if (typeof payload.oneTimeLink === 'boolean') {
+        rMeta.oneTimeLink = payload.oneTimeLink;
+        rMeta.oneTimeUsed = false;
+      }
+      io.of('/').to(roomCode).emit('room:link-settings-updated', {
+        linkExpiresAt: rMeta.linkExpiresAt,
+        oneTimeLink: rMeta.oneTimeLink,
+      });
+      io.of('/call').to(roomCode).emit('room:link-settings-updated', {
+        linkExpiresAt: rMeta.linkExpiresAt,
+        oneTimeLink: rMeta.oneTimeLink,
+      });
+    });
+
+    // ── Persistent Chat & File Sharing (#17) ────────────────────────
+    socket.on('chat:message', (payload = {}) => {
+      const meta = socketMeta.get(socket.id);
+      const roomCode = (payload.roomId || meta?.roomCode || '').toUpperCase();
+      if (!roomCode || !payload.message) return;
+      if (!roomChats.has(roomCode)) roomChats.set(roomCode, []);
+      const list = roomChats.get(roomCode);
+      list.push(payload.message);
+      if (list.length > 200) list.shift();
+      socket.to(roomCode).emit('chat:message', payload.message);
+    });
+
+    // ── Polls & Q&A (#8) ────────────────────────────────────────────
+    socket.on('poll:create', (payload = {}) => {
+      const meta = socketMeta.get(socket.id);
+      const roomCode = (payload.roomId || meta?.roomCode || '').toUpperCase();
+      if (!roomCode || !payload.question || !Array.isArray(payload.options)) return;
+      if (!roomPolls.has(roomCode)) roomPolls.set(roomCode, []);
+      const poll = {
+        id: `poll_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        question: String(payload.question).slice(0, 200),
+        options: payload.options.map((text, idx) => ({ id: `opt_${idx}`, text: String(text).slice(0, 100), votes: [] })),
+        createdBy: meta?.userName || 'Host',
+        createdAt: Date.now(),
+      };
+      roomPolls.get(roomCode).push(poll);
+      io.of('/').to(roomCode).emit('polls:sync', { polls: roomPolls.get(roomCode) });
+      io.of('/call').to(roomCode).emit('polls:sync', { polls: roomPolls.get(roomCode) });
+    });
+
+    socket.on('poll:vote', (payload = {}) => {
+      const meta = socketMeta.get(socket.id);
+      const roomCode = (payload.roomId || meta?.roomCode || '').toUpperCase();
+      if (!roomCode || !payload.pollId || !payload.optionId) return;
+      const polls = roomPolls.get(roomCode) || [];
+      const poll = polls.find((p) => p.id === payload.pollId);
+      if (!poll) return;
+      const voterId = meta?.userId || socket.id;
+      poll.options.forEach((opt) => {
+        opt.votes = opt.votes.filter((v) => v !== voterId);
+        if (opt.id === payload.optionId) opt.votes.push(voterId);
+      });
+      io.of('/').to(roomCode).emit('polls:sync', { polls });
+      io.of('/call').to(roomCode).emit('polls:sync', { polls });
+    });
+
+    socket.on('qa:ask', (payload = {}) => {
+      const meta = socketMeta.get(socket.id);
+      const roomCode = (payload.roomId || meta?.roomCode || '').toUpperCase();
+      if (!roomCode || !payload.text) return;
+      if (!roomQuestions.has(roomCode)) roomQuestions.set(roomCode, []);
+      const q = {
+        id: `qa_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        text: String(payload.text).slice(0, 300),
+        author: meta?.userName || 'Participant',
+        upvotes: [],
+        createdAt: Date.now(),
+      };
+      roomQuestions.get(roomCode).push(q);
+      io.of('/').to(roomCode).emit('qa:sync', { questions: roomQuestions.get(roomCode) });
+      io.of('/call').to(roomCode).emit('qa:sync', { questions: roomQuestions.get(roomCode) });
+    });
+
+    socket.on('qa:upvote', (payload = {}) => {
+      const meta = socketMeta.get(socket.id);
+      const roomCode = (payload.roomId || meta?.roomCode || '').toUpperCase();
+      if (!roomCode || !payload.questionId) return;
+      const questions = roomQuestions.get(roomCode) || [];
+      const q = questions.find((item) => item.id === payload.questionId);
+      if (!q) return;
+      const voterId = meta?.userId || socket.id;
+      if (q.upvotes.includes(voterId)) {
+        q.upvotes = q.upvotes.filter((id) => id !== voterId);
+      } else {
+        q.upvotes.push(voterId);
+      }
+      io.of('/').to(roomCode).emit('qa:sync', { questions });
+      io.of('/call').to(roomCode).emit('qa:sync', { questions });
+    });
+
+    // ── Breakout Rooms (#7) ─────────────────────────────────────────
+    socket.on('breakout:open', (payload = {}) => {
+      const meta = socketMeta.get(socket.id);
+      const roomCode = (payload.roomId || meta?.roomCode || '').toUpperCase();
+      if (!roomCode || !Array.isArray(payload.assignments)) return;
+      for (const assign of payload.assignments) {
+        const targetSocket = io.of('/').sockets.get(assign.socketId) || io.of('/call').sockets.get(assign.socketId);
+        if (targetSocket) {
+          targetSocket.emit('breakout:assigned', {
+            mainRoomCode: roomCode,
+            breakoutRoomCode: assign.breakoutRoomCode,
+            roomName: assign.roomName,
+          });
+        }
+      }
+    });
+
+    socket.on('breakout:close', (payload = {}) => {
+      const meta = socketMeta.get(socket.id);
+      const roomCode = (payload.mainRoomCode || payload.roomId || meta?.roomCode || '').toUpperCase();
+      if (!roomCode) return;
+      io.of('/').emit('breakout:return', { mainRoomCode: roomCode });
+      io.of('/call').emit('breakout:return', { mainRoomCode: roomCode });
+    });
+
+    // ── Shared Whiteboard (#10) ─────────────────────────────────────
+    socket.on('whiteboard:draw', (payload = {}) => {
+      const meta = socketMeta.get(socket.id);
+      const roomCode = (payload.roomId || meta?.roomCode || '').toUpperCase();
+      if (!roomCode) return;
+      socket.to(roomCode).emit('whiteboard:draw', payload);
+    });
+
+    socket.on('whiteboard:clear', (payload = {}) => {
+      const meta = socketMeta.get(socket.id);
+      const roomCode = (payload.roomId || meta?.roomCode || '').toUpperCase();
+      if (!roomCode) return;
+      socket.to(roomCode).emit('whiteboard:clear', payload);
+    });
+
+    // ── Live Captions (#9, #18) ─────────────────────────────────────
+    socket.on('caption:line', (payload = {}) => {
+      const meta = socketMeta.get(socket.id);
+      const roomCode = (payload.roomId || meta?.roomCode || '').toUpperCase();
+      if (!roomCode || !payload.text) return;
+      socket.to(roomCode).emit('caption:line', {
+        socketId: socket.id,
+        userName: meta?.userName || payload.userName || 'Speaker',
+        text: payload.text,
+        lang: payload.lang || 'en-IN',
+        ts: Date.now(),
+      });
+    });
+
+    // ── Recording Consent (#21) ─────────────────────────────────────
+    socket.on('recording:consent-response', (payload = {}) => {
+      const meta = socketMeta.get(socket.id);
+      const roomCode = (payload.roomId || meta?.roomCode || '').toUpperCase();
+      if (!roomCode) return;
+      socket.to(roomCode).emit('recording:consent-response', {
+        socketId: socket.id,
+        userId: meta?.userId || socket.id,
+        userName: meta?.userName || 'Participant',
+        accepted: Boolean(payload.accepted),
+      });
+    });
+
+    // ── 7. LEAVE / DISCONNECT (Smooth 25s Grace Period + Ghost Cleanup) ──
+    const finalizeLeave = (sid, roomCode, userName, userId) => {
+      const room = rooms.get(roomCode);
       if (room) {
-        room.delete(socket.id);
+        room.delete(sid);
         const remainingCount = room.size;
 
+        // Update attendance leaveTime
+        const attList = roomAttendance.get(roomCode);
+        if (attList) {
+          const rec = attList.find((a) => a.userId === userId && !a.leaveTime);
+          if (rec) rec.leaveTime = Date.now();
+        }
+
         const dcEvent = {
-          socketId: socket.id,
-          userId: userId || socket.id,
+          socketId: sid,
+          userId: userId || sid,
           userName,
           remainingCount,
         };
 
-        // Broadcast cleanup events across BOTH namespaces so every connected participant receives it
         namespace.to(roomCode).emit('user-disconnected', dcEvent);
         io.of('/').to(roomCode).emit('user-disconnected', dcEvent);
         io.of('/call').to(roomCode).emit('user-disconnected', dcEvent);
         io.of('/').to(roomCode).emit('user-left', dcEvent);
         io.of('/call').to(roomCode).emit('user-left', dcEvent);
-        io.of('/').to(roomCode).emit('peer:left', { userId: userId || socket.id, socketId: socket.id });
-        io.of('/call').to(roomCode).emit('peer:left', { userId: userId || socket.id, socketId: socket.id });
+        io.of('/').to(roomCode).emit('peer:left', { userId: userId || sid, socketId: sid });
+        io.of('/call').to(roomCode).emit('peer:left', { userId: userId || sid, socketId: sid });
         io.of('/').to(roomCode).emit('participant-left', dcEvent);
         io.of('/call').to(roomCode).emit('participant-left', dcEvent);
 
         if (room.size === 0) {
           rooms.delete(roomCode);
         }
-        console.log(`[User Left] ${userName} (${socket.id}) from '${roomCode}'. Remaining: ${remainingCount}`);
       }
 
-      // Cleanup host status, auto-reassign host if host leaves, and auto-admit any pending knocks
       const rMeta = roomMeta.get(roomCode);
-      if (rMeta && rMeta.hostSocketId === socket.id) {
+      if (rMeta && rMeta.hostSocketId === sid) {
         if (room && room.size > 0) {
           const nextPeer = Array.from(room.values())[0];
           rMeta.hostSocketId = nextPeer.socketId;
@@ -1198,13 +1476,12 @@ function registerSocketHandlers(namespace) {
               userId: nextPeer.userId,
               userName: nextPeer.userName,
             },
-            previousHostSocketId: socket.id,
+            previousHostSocketId: sid,
             roomCode,
           };
           namespace.to(roomCode).emit('host-changed', hostChangedData);
           io.of('/').to(roomCode).emit('host-changed', hostChangedData);
           io.of('/call').to(roomCode).emit('host-changed', hostChangedData);
-          console.log(`[Host Auto-Reassign] Transferred host to ${nextPeer.userName} (${nextPeer.socketId}) in '${roomCode}'`);
         } else {
           rMeta.hostSocketId = null;
         }
@@ -1218,13 +1495,41 @@ function registerSocketHandlers(namespace) {
         }
       }
 
-      socketMeta.delete(socket.id);
+      socketMeta.delete(sid);
     };
 
-    socket.on('leave-room', handleLeave);
-    socket.on('call:leave', handleLeave);
-    socket.on('room:leave', handleLeave);
-    socket.on('disconnect', handleLeave);
+    const handleExplicitLeave = () => {
+      const meta = socketMeta.get(socket.id);
+      if (!meta) return;
+      const graceKey = `${meta.roomCode}:${meta.userId}`;
+      if (graceTimers.has(graceKey)) {
+        clearTimeout(graceTimers.get(graceKey));
+        graceTimers.delete(graceKey);
+      }
+      finalizeLeave(socket.id, meta.roomCode, meta.userName, meta.userId);
+    };
+
+    const handleUnexpectedDisconnect = () => {
+      const meta = socketMeta.get(socket.id);
+      if (!meta) return;
+      const { roomCode, userName, userId } = meta;
+      const graceKey = `${roomCode}:${userId}`;
+      if (graceTimers.has(graceKey)) {
+        clearTimeout(graceTimers.get(graceKey));
+      }
+      // Keep participant's tile & name for 25s so short network drops reconnect smoothly (#5)
+      const sid = socket.id;
+      const t = setTimeout(() => {
+        graceTimers.delete(graceKey);
+        finalizeLeave(sid, roomCode, userName, userId);
+      }, 25000);
+      graceTimers.set(graceKey, t);
+    };
+
+    socket.on('leave-room', handleExplicitLeave);
+    socket.on('call:leave', handleExplicitLeave);
+    socket.on('room:leave', handleExplicitLeave);
+    socket.on('disconnect', handleUnexpectedDisconnect);
   });
 }
 
@@ -1237,9 +1542,10 @@ registerSocketHandlers(io.of('/call'));
 setInterval(() => {
   for (const [roomCode, room] of rooms.entries()) {
     for (const [sid, p] of room.entries()) {
+      const graceKey = `${roomCode}:${p.userId}`;
+      if (graceTimers.has(graceKey)) continue;
       const liveSocket = io.of('/').sockets.get(sid) || io.of('/call').sockets.get(sid);
       if (!liveSocket || !liveSocket.connected) {
-        console.log(`[Zombie Reaper] Removing dead socket ${sid} (${p.userName}) from '${roomCode}'`);
         room.delete(sid);
         socketMeta.delete(sid);
         const dcEvent = { socketId: sid, userId: p.userId, userName: p.userName, remainingCount: room.size };

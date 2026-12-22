@@ -12,6 +12,14 @@ import {
   Square,
   Check,
   Shield,
+  BarChart2,
+  PenTool,
+  Grid,
+  Captions,
+  AudioWaveform,
+  PictureInPicture2,
+  FileText,
+  Lock,
 } from 'lucide-react';
 import type { RecordingType } from '../hooks/useCallRecording';
 
@@ -38,6 +46,17 @@ interface MoreOptionsModalProps {
   isHost?: boolean;
   canRecord?: boolean;
   onOpenHostControls?: () => void;
+  onOpenPollsQA?: () => void;
+  onOpenWhiteboard?: () => void;
+  onOpenBreakout?: () => void;
+  onOpenRecap?: () => void;
+  captionsEnabled?: boolean;
+  onToggleCaptions?: () => void;
+  noiseCancellation?: boolean;
+  onToggleNoiseCancellation?: () => void;
+  onTogglePiP?: () => void;
+  isLocked?: boolean;
+  onToggleLock?: () => void;
 }
 
 export const MoreOptionsModal: React.FC<MoreOptionsModalProps> = ({
@@ -63,6 +82,17 @@ export const MoreOptionsModal: React.FC<MoreOptionsModalProps> = ({
   isHost = false,
   canRecord = false,
   onOpenHostControls,
+  onOpenPollsQA,
+  onOpenWhiteboard,
+  onOpenBreakout,
+  onOpenRecap,
+  captionsEnabled = false,
+  onToggleCaptions,
+  noiseCancellation = true,
+  onToggleNoiseCancellation,
+  onTogglePiP,
+  isLocked = false,
+  onToggleLock,
 }) => {
   if (!isOpen) return null;
 
@@ -287,6 +317,150 @@ export const MoreOptionsModal: React.FC<MoreOptionsModalProps> = ({
               <span className="sheet-item-desc">Invite others to join this call</span>
             </div>
           </button>
+
+          {/* 9. Polls & Q&A (#8) */}
+          {onOpenPollsQA && (
+            <button
+              type="button"
+              className="sheet-item-btn"
+              onClick={() => { onClose(); onOpenPollsQA(); }}
+            >
+              <div className="sheet-item-icon bg-blue">
+                <BarChart2 size={20} color="#60A5FA" />
+              </div>
+              <div className="sheet-item-text">
+                <span className="sheet-item-title">Polls &amp; Q&amp;A</span>
+                <span className="sheet-item-desc">Vote in polls or ask questions</span>
+              </div>
+            </button>
+          )}
+
+          {/* 10. Shared Whiteboard (#10) */}
+          {onOpenWhiteboard && (
+            <button
+              type="button"
+              className="sheet-item-btn"
+              onClick={() => { onClose(); onOpenWhiteboard(); }}
+            >
+              <div className="sheet-item-icon bg-purple">
+                <PenTool size={20} color="#C084FC" />
+              </div>
+              <div className="sheet-item-text">
+                <span className="sheet-item-title">Shared Whiteboard</span>
+                <span className="sheet-item-desc">Collaborate and draw together</span>
+              </div>
+            </button>
+          )}
+
+          {/* 11. Live Captions (#9, #18) */}
+          {onToggleCaptions && (
+            <button
+              type="button"
+              className={`sheet-item-btn ${captionsEnabled ? 'item-active' : ''}`}
+              onClick={() => { onClose(); onToggleCaptions(); }}
+            >
+              <div className="sheet-item-icon bg-cyan">
+                <Captions size={20} color="#22D3EE" />
+              </div>
+              <div className="sheet-item-text">
+                <span className="sheet-item-title">
+                  {captionsEnabled ? 'Turn Off Captions' : 'Live Captions'}
+                </span>
+                <span className="sheet-item-desc">English, Hindi &amp; Indian languages</span>
+              </div>
+            </button>
+          )}
+
+          {/* 12. Noise Cancellation (#12) */}
+          {onToggleNoiseCancellation && (
+            <button
+              type="button"
+              className={`sheet-item-btn ${noiseCancellation ? 'item-active' : ''}`}
+              onClick={() => { onClose(); onToggleNoiseCancellation(); }}
+            >
+              <div className="sheet-item-icon bg-emerald">
+                <AudioWaveform size={20} color="#34D399" />
+              </div>
+              <div className="sheet-item-text">
+                <span className="sheet-item-title">
+                  Noise Cancellation ({noiseCancellation ? 'ON' : 'OFF'})
+                </span>
+                <span className="sheet-item-desc">Reduce fans, traffic &amp; keyboard noise</span>
+              </div>
+            </button>
+          )}
+
+          {/* 13. Picture-in-Picture (#14) */}
+          {onTogglePiP && (
+            <button
+              type="button"
+              className="sheet-item-btn"
+              onClick={() => { onClose(); onTogglePiP(); }}
+            >
+              <div className="sheet-item-icon bg-indigo">
+                <PictureInPicture2 size={20} color="#818CF8" />
+              </div>
+              <div className="sheet-item-text">
+                <span className="sheet-item-title">Picture-in-Picture</span>
+                <span className="sheet-item-desc">Keep mini call window floating</span>
+              </div>
+            </button>
+          )}
+
+          {/* 14. Breakout Rooms (Host, #7) */}
+          {isHost && onOpenBreakout && (
+            <button
+              type="button"
+              className="sheet-item-btn"
+              onClick={() => { onClose(); onOpenBreakout(); }}
+            >
+              <div className="sheet-item-icon bg-amber">
+                <Grid size={20} color="#FBBF24" />
+              </div>
+              <div className="sheet-item-text">
+                <span className="sheet-item-title">Breakout Rooms</span>
+                <span className="sheet-item-desc">Split participants into sub-groups</span>
+              </div>
+            </button>
+          )}
+
+          {/* 15. Lock / Unlock Meeting (Host, #26) */}
+          {isHost && onToggleLock && (
+            <button
+              type="button"
+              className={`sheet-item-btn ${isLocked ? 'recording-active' : ''}`}
+              onClick={() => { onClose(); onToggleLock(); }}
+            >
+              <div className="sheet-item-icon bg-slate">
+                <Lock size={20} color={isLocked ? '#EF4444' : '#CBD5E1'} />
+              </div>
+              <div className="sheet-item-text">
+                <span className="sheet-item-title">
+                  {isLocked ? 'Unlock Meeting' : 'Lock Meeting'}
+                </span>
+                <span className="sheet-item-desc">
+                  {isLocked ? 'Allow new participants to join' : 'Block new participants from joining'}
+                </span>
+              </div>
+            </button>
+          )}
+
+          {/* 16. Recap, Transcript & Attendance CSV (#19, #20) */}
+          {onOpenRecap && (
+            <button
+              type="button"
+              className="sheet-item-btn"
+              onClick={() => { onClose(); onOpenRecap(); }}
+            >
+              <div className="sheet-item-icon bg-slate">
+                <FileText size={20} color="#CBD5E1" />
+              </div>
+              <div className="sheet-item-text">
+                <span className="sheet-item-title">Recap &amp; Attendance</span>
+                <span className="sheet-item-desc">CSV report, transcript &amp; WhatsApp/Email recap</span>
+              </div>
+            </button>
+          )}
         </div>
       </div>
     </div>

@@ -9,6 +9,9 @@ interface HostControlsModalProps {
   onUpdateSettings: (newSettings: Partial<HostSettings>) => void;
   onMuteAll: () => void;
   participantCount: number;
+  isLocked?: boolean;
+  onToggleLock?: () => void;
+  onUpdateLinkSettings?: (expiresInMinutes: number, oneTimeLink: boolean) => void;
 }
 
 export const HostControlsModal: React.FC<HostControlsModalProps> = ({
@@ -18,6 +21,9 @@ export const HostControlsModal: React.FC<HostControlsModalProps> = ({
   onUpdateSettings,
   onMuteAll,
   participantCount,
+  isLocked = false,
+  onToggleLock,
+  onUpdateLinkSettings,
 }) => {
   if (!isOpen) return null;
 
@@ -228,6 +234,61 @@ export const HostControlsModal: React.FC<HostControlsModalProps> = ({
                 <span className="switch-slider" />
               </label>
             </div>
+
+            {/* 7. Lock / Unlock Meeting (#26) */}
+            {onToggleLock && (
+              <div className="host-toggle-row">
+                <div className="host-toggle-item-info">
+                  <div className="toggle-icon-wrap">
+                    <Shield size={18} color={isLocked ? '#EF4444' : '#94A3B8'} />
+                  </div>
+                  <div>
+                    <span className="toggle-item-title">Lock Meeting</span>
+                    <span className="toggle-item-desc">
+                      Prevent any new participants from joining
+                    </span>
+                  </div>
+                </div>
+                <label className="switch-toggle">
+                  <input
+                    type="checkbox"
+                    checked={isLocked}
+                    onChange={onToggleLock}
+                  />
+                  <span className="switch-slider" />
+                </label>
+              </div>
+            )}
+
+            {/* 8. Room Link Controls (#22) */}
+            {onUpdateLinkSettings && (
+              <div className="host-toggle-row" style={{ flexWrap: 'wrap', gap: 8 }}>
+                <div className="host-toggle-item-info">
+                  <div>
+                    <span className="toggle-item-title">Invite Link Expiry</span>
+                    <span className="toggle-item-desc">
+                      Set link expiration or one-time access
+                    </span>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="lobby-test-speaker-btn"
+                    onClick={() => onUpdateLinkSettings(60, false)}
+                  >
+                    1 hr
+                  </button>
+                  <button
+                    type="button"
+                    className="lobby-test-speaker-btn"
+                    onClick={() => onUpdateLinkSettings(0, true)}
+                  >
+                    One-Time
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>

@@ -14,8 +14,39 @@ export interface Participant {
   isHandRaised?: boolean;
   isScreenSharing?: boolean;
   isHost?: boolean;
+  isCoHost?: boolean;
   stream?: MediaStream | null;
   screenStream?: MediaStream | null;
+}
+
+export interface PollOption {
+  id: string;
+  text: string;
+  votes: string[];
+}
+
+export interface PollItem {
+  id: string;
+  question: string;
+  options: PollOption[];
+  createdBy: string;
+  createdAt: number;
+}
+
+export interface QAItem {
+  id: string;
+  text: string;
+  author: string;
+  upvotes: string[];
+  createdAt: number;
+}
+
+export interface CaptionEntry {
+  id: string;
+  userName: string;
+  text: string;
+  lang: string;
+  ts: number;
 }
 
 export interface HostSettings {
