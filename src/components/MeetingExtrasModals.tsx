@@ -177,9 +177,10 @@ export const PollsQAModal: React.FC<{
             </div>
             {questions.length === 0 && <p style={{ color: '#94A3B8', fontSize: 13 }}>No questions asked yet.</p>}
             {(Array.isArray(questions) ? questions : []).map((q) => {
-              const upCount = Array.isArray(q?.upvotes)
-                ? q.upvotes.length
-                : Number((q as any)?.upvotes ?? (q as any)?.upvoteCount ?? 0) || 0;
+              const upCount = Math.max(
+                Array.isArray(q?.upvotes) ? q.upvotes.length : 0,
+                Number((q as any)?.upvoteCount ?? (q as any)?.count ?? (typeof q?.upvotes === 'number' ? q.upvotes : 0)) || 0
+              );
               return (
                 <div key={q.id || q.text} className="extra-card-box" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
                   <div>

@@ -3076,13 +3076,27 @@ export function useWebGroupCall({
     };
     const normalizeQa = (raw: any): QAItem | null => {
       if (!raw?.text) return null;
+      const upvoters = Array.isArray(raw.upvotes)
+        ? raw.upvotes
+        : Array.isArray(raw.voters)
+        ? raw.voters
+        : [];
+      const upNum =
+        typeof raw.upvoteCount === 'number'
+          ? raw.upvoteCount
+          : typeof raw.count === 'number'
+          ? raw.count
+          : typeof raw.upvotes === 'number'
+          ? raw.upvotes
+          : undefined;
       return {
         id: raw.id || `qa_${raw.createdAt || Date.now()}`,
         text: raw.text,
         author: raw.author || raw.userName || 'Participant',
-        upvotes: Array.isArray(raw.upvotes) ? raw.upvotes : [],
+        upvotes: upvoters,
         createdAt: raw.createdAt || Date.now(),
-      };
+        ...(upNum !== undefined ? { upvoteCount: upNum } : {}),
+      } as QAItem;
     };
     const getPollTotal = (p: PollItem) =>
       p.options.reduce(
@@ -3108,6 +3122,11 @@ export function useWebGroupCall({
         return [...prev, poll];
       });
     };
+    const getQaCount = (item: any) =>
+      Math.max(
+        Array.isArray(item?.upvotes) ? item.upvotes.length : 0,
+        Number(item?.upvoteCount ?? item?.count ?? (typeof item?.upvotes === 'number' ? item.upvotes : 0)) || 0
+      );
     const onQaUpsert = (rawQ: any) => {
       const q = normalizeQa(rawQ);
       if (!q) return;
@@ -3116,7 +3135,14 @@ export function useWebGroupCall({
         const idx = prev.findIndex(
           (item) => item.id === q.id || item.text.trim().toLowerCase() === tNorm
         );
-        return idx >= 0 ? prev.map((item, i) => (i === idx ? q : item)) : [...prev, q];
+        if (idx >= 0) {
+          const existing = prev[idx];
+          if (getQaCount(q) === 0 && getQaCount(existing) > 0) {
+            return prev.map((item, i) => (i === idx ? { ...q, upvotes: existing.upvotes } : item));
+          }
+          return prev.map((item, i) => (i === idx ? q : item));
+        }
+        return [...prev, q];
       });
     };
     const onRecordingStarted = (payload: any) => {
