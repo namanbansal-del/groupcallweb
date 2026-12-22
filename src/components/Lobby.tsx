@@ -235,8 +235,9 @@ export const Lobby: React.FC<LobbyProps> = ({
         const videoConstraints: MediaTrackConstraints | boolean = cameraEnabled
           ? {
               ...(selectedCamId ? { deviceId: { exact: selectedCamId } } : { facingMode: 'user' }),
-              width: { ideal: 1280, min: 640 },
-              height: { ideal: 720, min: 360 },
+              width: { ideal: 1920, min: 640 },
+              height: { ideal: 1080, min: 360 },
+              frameRate: { ideal: 30, max: 30 },
               aspectRatio: { ideal: 1.7777777778 },
             }
           : false;
@@ -357,8 +358,8 @@ export const Lobby: React.FC<LobbyProps> = ({
       try {
         const videoStream = await navigator.mediaDevices.getUserMedia({
           video: selectedCamId
-            ? { deviceId: { exact: selectedCamId }, width: { ideal: 1280 }, height: { ideal: 720 } }
-            : { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+            ? { deviceId: { exact: selectedCamId }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }
+            : { facingMode: 'user', width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
         });
         const newVideoTrack = videoStream.getVideoTracks()[0];
         if (newVideoTrack) {
@@ -480,8 +481,8 @@ export const Lobby: React.FC<LobbyProps> = ({
           const freshStream = await navigator.mediaDevices.getUserMedia({
             video: needsCamera
               ? selectedCamId
-                ? { deviceId: { exact: selectedCamId }, width: { ideal: 1280 }, height: { ideal: 720 } }
-                : { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }
+                ? { deviceId: { exact: selectedCamId }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }
+                : { facingMode: 'user', width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }
               : false,
             audio: needsMic
               ? selectedMicId
