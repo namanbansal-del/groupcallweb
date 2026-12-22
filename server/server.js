@@ -793,6 +793,11 @@ function registerSocketHandlers(namespace) {
           ? payload.raised
           : true;
 
+      const room = rooms.get(roomCode);
+      if (room && room.has(socket.id)) {
+        room.get(socket.id).isHandRaised = isHandRaised;
+      }
+
       const eventData = {
         userId: meta?.userId || payload.userId || socket.id,
         socketId: socket.id,
@@ -803,6 +808,10 @@ function registerSocketHandlers(namespace) {
 
       socket.to(roomCode).emit('peer:hand-raise', eventData);
       socket.to(roomCode).emit('hand-raise', eventData);
+      io.of('/').to(roomCode).emit('peer:hand-raise', eventData);
+      io.of('/').to(roomCode).emit('hand-raise', eventData);
+      io.of('/call').to(roomCode).emit('peer:hand-raise', eventData);
+      io.of('/call').to(roomCode).emit('hand-raise', eventData);
     };
 
     socket.on('peer:hand-raise', handleHandRaise);
