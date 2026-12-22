@@ -159,6 +159,7 @@ export function useWebGroupCall({
   const onUserDisconnectedRef = useRef<((payload: any) => void) | null>(null);
   const iceRestartAttemptsRef = useRef<Map<string, number>>(new Map());
   const kickedPeerIdsRef = useRef<Set<string>>(new Set());
+  const recentlyAdmittedRef = useRef<Set<string>>(new Set());
   const MAX_ICE_RESTART_ATTEMPTS = 3;
 
   // ── ICE Candidate Buffer to prevent race conditions ─────────────
@@ -2731,14 +2732,26 @@ export function useWebGroupCall({
       }));
     };
 
-    const onAdmitted = ({ roomCode }: { roomCode: string }) => {
-      const targetRoom = roomCode || stateRef.current.roomId;
+    const onAdmitted = (payload: any = {}, isLegacyRoomAdmitted = false) => {
+      const targetRoom = payload?.roomCode || stateRef.current.roomId;
       setCallState((prev) => ({
         ...prev,
         status: 'joined',
         roomId: targetRoom,
+        ...(payload?.startedAt ? { startedAt: payload.startedAt } : {}),
+        ...(payload?.hostSocketId ? { hostSocketId: payload.hostSocketId } : {}),
       }));
-      // Emit join-room with isAdmitted: true to complete room entry
+      if (payload?.startedAt) {
+        startedAtRef.current = payload.startedAt;
+      }
+      if (Array.isArray(payload?.users)) {
+        onAllUsers(payload);
+        return;
+      }
+      if (!isLegacyRoomAdmitted) {
+        return;
+      }
+      // Legacy local server.js flow: emit join-room with isAdmitted: true
       socket.emit(
         'join-room',
         {
@@ -2759,12 +2772,11 @@ export function useWebGroupCall({
           isCameraOff: stateRef.current.isCameraOff,
           isMuted: stateRef.current.isMuted,
         },
-        (ack: any) => {
-          if (ack) {
-          }
-        }
+        () => {}
       );
     };
+    const onLegacyRoomAdmitted = (payload: any = {}) => onAdmitted(payload, true);
+    const onAdmittedToRoom = (payload: any = {}) => onAdmitted(payload, false);
 
     const onDenied = ({ roomCode }: { roomCode: string }) => {
       setCallState((prev) => ({
@@ -2775,13 +2787,19 @@ export function useWebGroupCall({
     };
 
     const onKnockRequest = (req: { socketId: string; userId: string; userName: string }) => {
-      setCallState((prev) => ({
-        ...prev,
-        knockRequests: [
-          ...prev.knockRequests.filter((k) => k.socketId !== req.socketId),
-          req,
-        ],
-      }));
+      if (!req?.socketId || recentlyAdmittedRef.current.has(req.socketId)) return;
+      setCallState((prev) => {
+        if (prev.participants.some((p) => p.socketId === req.socketId || p.id === req.socketId)) {
+          return prev;
+        }
+        return {
+          ...prev,
+          knockRequests: [
+            ...prev.knockRequests.filter((k) => k.socketId !== req.socketId),
+            req,
+          ],
+        };
+      });
     };
 
     const onHostChanged = (payload: any = {}) => {
@@ -3013,8 +3031,8 @@ export function useWebGroupCall({
     socket.on('meeting-ended', onMeetingEnded);
     // Waiting room events
     socket.on('room:waiting-approval', onWaitingApproval);
-    socket.on('room:admitted', onAdmitted);
-    socket.on('admitted-to-room', onAdmitted);
+    socket.on('room:admitted', onLegacyRoomAdmitted);
+    socket.on('admitted-to-room', onAdmittedToRoom);
     socket.on('room:denied', onDenied);
     socket.on('rejected-from-room', onDenied);
     socket.on('room:knock-request', onKnockRequest);
@@ -3067,8 +3085,8 @@ export function useWebGroupCall({
       socket.off('meeting:time-warning', onMeetingTimeWarning);
       socket.off('meeting-ended', onMeetingEnded);
       socket.off('room:waiting-approval', onWaitingApproval);
-      socket.off('room:admitted', onAdmitted);
-      socket.off('admitted-to-room', onAdmitted);
+      socket.off('room:admitted', onLegacyRoomAdmitted);
+      socket.off('admitted-to-room', onAdmittedToRoom);
       socket.off('room:denied', onDenied);
       socket.off('rejected-from-room', onDenied);
       socket.off('room:knock-request', onKnockRequest);
@@ -3323,6 +3341,8 @@ export function useWebGroupCall({
     (targetSocketId: string) => {
       if (!socket) return;
       kickedPeerIdsRef.current.delete(targetSocketId);
+      recentlyAdmittedRef.current.add(targetSocketId);
+      window.setTimeout(() => recentlyAdmittedRef.current.delete(targetSocketId), 10000);
       socket.emit('admit-user', { targetSocketId });
       socket.emit('host:admit-entry', {
         targetId: targetSocketId,
