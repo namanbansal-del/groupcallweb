@@ -464,6 +464,11 @@ export const Lobby: React.FC<LobbyProps> = ({
     e.preventDefault();
     setPermissionBanner(null);
 
+    if (!authenticatedUser) {
+      setShowAuthModal(true);
+      return;
+    }
+
     const trimmedRoom = roomId.trim().toUpperCase();
     const trimmedName = name.trim();
     if (!trimmedRoom || !trimmedName) return;
@@ -699,7 +704,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                   <span>Techugo Meet</span>
                 </div>
 
-                {authenticatedUser ? (
+                {authenticatedUser && (
                   <div className="lobby-account-pill">
                     <div className="lobby-account-avatar">
                       {authenticatedUser.name.slice(0, 1).toUpperCase()}
@@ -714,15 +719,6 @@ export const Lobby: React.FC<LobbyProps> = ({
                       <LogOut size={13} />
                     </button>
                   </div>
-                ) : (
-                  <button
-                    type="button"
-                    className="lobby-signin-link-btn"
-                    onClick={() => setShowAuthModal(true)}
-                  >
-                    <LogIn size={14} />
-                    <span>Sign In</span>
-                  </button>
                 )}
               </div>
 
@@ -799,30 +795,27 @@ export const Lobby: React.FC<LobbyProps> = ({
                 </div>
               )}
 
-              <button type="submit" className="join-submit-btn" disabled={isJoining}>
-                {isMeetingCreator && !isJoining && <Shield size={16} />}
+              <button
+                type={authenticatedUser ? 'submit' : 'button'}
+                className="join-submit-btn"
+                disabled={isJoining}
+                onClick={!authenticatedUser ? () => setShowAuthModal(true) : undefined}
+              >
+                {!authenticatedUser && <LogIn size={16} />}
+                {authenticatedUser && isMeetingCreator && !isJoining && <Shield size={16} />}
                 <span>
-                  {isJoining
+                  {!authenticatedUser
+                    ? 'Sign In / Sign Up to Join'
+                    : isJoining
                     ? 'Requesting permissions...'
                     : isMeetingCreator
                     ? 'Start Meeting as Host'
-                    : isInviteLink || !authenticatedUser
+                    : isInviteLink
                     ? 'Ask to Join Meeting'
                     : 'Join Video Meeting'}
                 </span>
                 <ArrowRight size={18} />
               </button>
-
-              {!authenticatedUser && (
-                <button
-                  type="button"
-                  className="lobby-secondary-auth-btn"
-                  onClick={() => setShowAuthModal(true)}
-                >
-                  <LogIn size={15} />
-                  <span>Sign In / Sign Up</span>
-                </button>
-              )}
 
               <button
                 type="button"
