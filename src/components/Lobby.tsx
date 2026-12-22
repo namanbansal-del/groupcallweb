@@ -125,7 +125,13 @@ export const Lobby: React.FC<LobbyProps> = ({
   });
 
   // BUG-20: Do NOT mirror by default
-  const [mirrorPreview, setMirrorPreview] = useState(false);
+  const [mirrorPreview, setMirrorPreview] = useState(() => {
+    try {
+      return localStorage.getItem('groupcall_mirror_video') === 'true';
+    } catch {
+      return false;
+    }
+  });
 
   // BUG-08: Device selection & mic level meter
   const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([]);
@@ -599,7 +605,15 @@ export const Lobby: React.FC<LobbyProps> = ({
                 <button
                   type="button"
                   className={`preview-ctrl-btn ${mirrorPreview ? 'ctrl-active' : ''}`}
-                  onClick={() => setMirrorPreview((v) => !v)}
+                  onClick={() =>
+                    setMirrorPreview((v) => {
+                      const next = !v;
+                      try {
+                        localStorage.setItem('groupcall_mirror_video', String(next));
+                      } catch {}
+                      return next;
+                    })
+                  }
                   title={mirrorPreview ? 'Disable Mirror View' : 'Mirror Camera Preview'}
                 >
                   <FlipHorizontal2 size={18} />

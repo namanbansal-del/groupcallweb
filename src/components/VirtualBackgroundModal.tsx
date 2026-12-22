@@ -91,7 +91,7 @@ export const VirtualBackgroundModal: React.FC<VirtualBackgroundModalProps> = ({
             autoPlay
             playsInline
             muted
-            className="vb-preview-video video-mirrored"
+            className="vb-preview-video"
           />
           <div className="vb-preview-badge">
             <Eye size={13} />

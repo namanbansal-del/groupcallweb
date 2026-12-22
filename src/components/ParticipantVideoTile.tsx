@@ -176,7 +176,11 @@ export const ParticipantVideoTile: React.FC<ParticipantVideoTileProps> = ({
   // Video feed is actively visible only when frames are rendering and network is healthy
   const isVideoRendering = showVideo && !isPoorNetwork && (isLocal || hasFrames);
 
-  const shouldMirror = false;
+  let mirrorPref = false;
+  try {
+    mirrorPref = localStorage.getItem('groupcall_mirror_video') === 'true';
+  } catch {}
+  const shouldMirror = isLocal && !isScreenSharing && mirrorPref;
 
   return (
     <div
