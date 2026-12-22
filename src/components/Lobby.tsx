@@ -913,6 +913,8 @@ export const Lobby: React.FC<LobbyProps> = ({
         isOpen={showScheduleModal}
         onClose={() => setShowScheduleModal(false)}
         defaultRoomId={roomId}
+        serverUrl={serverUrl}
+        hostName={name || authenticatedUser?.name || 'Host'}
       />
     </div>
   );

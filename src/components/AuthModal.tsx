@@ -95,11 +95,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   const validatePassword = (pwd: string) => {
-    if (pwd.length < 8) {
-      return 'Password must be at least 8 characters long.';
-    }
-    if (!/[A-Za-z]/.test(pwd) || !/\d/.test(pwd)) {
-      return 'Password must contain at least one letter and one number.';
+    if (pwd.length < 6 || pwd.length > 100) {
+      return 'Password must be 6 to 100 characters long.';
     }
     return null;
   };
@@ -126,7 +123,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     setLoading(true);
     try {
-      const res = await fetch(`${serverUrl}/api/calling/send-otp`, {
+      const otpEndpoint =
+        mode === 'forgot' ? '/api/calling/forgot-password' : '/api/calling/send-otp';
+      const res = await fetch(`${serverUrl}${otpEndpoint}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ phone: fullPhone, purpose: mode }),
@@ -134,8 +133,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to send OTP');
       setOtpSent(true);
-      if (data.devOtp) {
-        setDevOtpHint(String(data.devOtp));
+      if (data.devOtp || data.otp) {
+        setDevOtpHint(String(data.devOtp || data.otp));
       }
       setSuccess(`OTP sent to ${fullPhone}.`);
     } catch (err: any) {
@@ -220,6 +219,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           setSuccess(null);
         }, 900);
         return;
+      }
+
+      if (mode === 'signup') {
+        const verifyRes = await fetch(`${serverUrl}/api/calling/verify-otp`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phone: fullPhone, otp: otpCode.trim() }),
+        });
+        if (!verifyRes.ok) {
+          const vData = await verifyRes.json().catch(() => ({}));
+          throw new Error(vData.error || 'Invalid OTP verification code');
+        }
       }
 
       const endpoint = mode === 'signup' ? '/api/calling/signup' : '/api/calling/login';

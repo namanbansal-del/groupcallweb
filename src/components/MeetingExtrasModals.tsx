@@ -204,11 +204,12 @@ export const WhiteboardModal: React.FC<{
 
   useEffect(() => {
     if (!socket || !isOpen) return;
+    socket.emit('whiteboard:toggle', { enabled: true, mode: 'whiteboard', roomId });
     const onDraw = (d: any) => {
       const ctx = canvasRef.current?.getContext('2d');
       if (!ctx) return;
       ctx.strokeStyle = d.color || '#2563EB';
-      ctx.lineWidth = 3;
+      ctx.lineWidth = d.size || 3;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(d.x0, d.y0);
@@ -220,13 +221,25 @@ export const WhiteboardModal: React.FC<{
       const ctx = c?.getContext('2d');
       if (c && ctx) ctx.clearRect(0, 0, c.width, c.height);
     };
-    socket.on('whiteboard:draw', onDraw);
-    socket.on('whiteboard:clear', onClear);
-    return () => {
-      socket.off('whiteboard:draw', onDraw);
-      socket.off('whiteboard:clear', onClear);
+    const onToggled = (payload: any) => {
+      if (payload && payload.enabled === false) {
+        onClose();
+      }
     };
-  }, [socket, isOpen]);
+    socket.on('whiteboard:draw', onDraw);
+    socket.on('whiteboard:drawn', onDraw);
+    socket.on('whiteboard:clear', onClear);
+    socket.on('whiteboard:cleared', onClear);
+    socket.on('whiteboard:toggled', onToggled);
+    return () => {
+      socket.emit('whiteboard:toggle', { enabled: false, mode: 'whiteboard', roomId });
+      socket.off('whiteboard:draw', onDraw);
+      socket.off('whiteboard:drawn', onDraw);
+      socket.off('whiteboard:clear', onClear);
+      socket.off('whiteboard:cleared', onClear);
+      socket.off('whiteboard:toggled', onToggled);
+    };
+  }, [socket, isOpen, roomId, onClose]);
 
   if (!isOpen) return null;
 
@@ -435,7 +448,8 @@ export const MeetingRecapModal: React.FC<{
   participants: Participant[];
   chat: ChatMessage[];
   captions: CaptionEntry[];
-}> = ({ isOpen, onClose, roomId, serverUrl, durationSec, participants, chat, captions }) => {
+  socket?: any;
+}> = ({ isOpen, onClose, roomId, serverUrl, durationSec, participants, chat, captions, socket }) => {
   if (!isOpen) return null;
 
   const mins = Math.floor(durationSec / 60);
@@ -453,8 +467,46 @@ export const MeetingRecapModal: React.FC<{
     .filter(Boolean)
     .join('\n');
 
+  const triggerCsvDownload = (csvText: string) => {
+    const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Attendance-${roomId || 'Meeting'}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   const handleDownloadAttendanceCsv = async () => {
     try {
+      if (socket?.connected && roomId) {
+        const socketCsv = await new Promise<string | null>((resolve) => {
+          const timer = window.setTimeout(() => resolve(null), 1000);
+          socket.emit('attendance:get', { roomCode: roomId }, (res: any) => {
+            window.clearTimeout(timer);
+            if (typeof res?.csv === 'string' && res.csv.trim()) {
+              resolve(res.csv);
+            } else if (Array.isArray(res?.attendance)) {
+              const rows = res.attendance.map((r: any) => {
+                const joined = new Date(r.joinTime || r.joinedAt).toLocaleString();
+                const left = (r.leaveTime || r.leftAt) ? new Date(r.leaveTime || r.leftAt).toLocaleString() : 'Still in call';
+                const durSec = Math.max(0, Math.round((((r.leaveTime || r.leftAt) || Date.now()) - (r.joinTime || r.joinedAt)) / 1000));
+                return `"${r.userName || r.name}","${joined}","${left}",${durSec}`;
+              });
+              resolve(['"Name","Joined At","Left At","Duration (sec)"', ...rows].join('\n'));
+            } else {
+              resolve(null);
+            }
+          });
+        });
+        if (socketCsv) {
+          triggerCsvDownload(socketCsv);
+          return;
+        }
+      }
+
       const res = await fetch(`${serverUrl}/api/rooms/${encodeURIComponent(roomId || '')}/attendance`);
       const data = await res.json();
       const rows = (data.records || []).map((r: any) => {
@@ -463,16 +515,7 @@ export const MeetingRecapModal: React.FC<{
         const durSec = Math.max(0, Math.round(((r.leaveTime || Date.now()) - r.joinTime) / 1000));
         return `"${r.userName}","${joined}","${left}",${durSec}`;
       });
-      const csv = ['"Name","Joined At","Left At","Duration (sec)"', ...rows].join('\n');
-      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `Attendance-${roomId || 'Meeting'}.csv`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      triggerCsvDownload(['"Name","Joined At","Left At","Duration (sec)"', ...rows].join('\n'));
     } catch {}
   };
 

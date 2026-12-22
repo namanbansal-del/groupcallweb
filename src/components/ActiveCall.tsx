@@ -1313,6 +1313,7 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call, serverUrl = '' }) 
         participants={allUsers}
         chat={chat}
         captions={captionsList}
+        socket={socket}
       />
 
       {/* More Options Modal (Three Dots Menu for Mobile & Desktop) */}

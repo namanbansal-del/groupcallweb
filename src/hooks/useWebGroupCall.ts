@@ -1242,6 +1242,10 @@ export function useWebGroupCall({
 
         const emitJoin = () => {
           if (!socket) return;
+          const urlInviteToken =
+            typeof window !== 'undefined'
+              ? new URLSearchParams(window.location.search).get('inviteToken') || undefined
+              : undefined;
           socket.emit(
             'join-room',
             {
@@ -1253,6 +1257,7 @@ export function useWebGroupCall({
               userId: currentUser.id,
               isHost,
               hostSecret: hostSecretRef.current,
+              inviteToken: urlInviteToken,
               user: {
                 id: currentUser.id,
                 name: effectiveName,
@@ -1264,7 +1269,7 @@ export function useWebGroupCall({
             },
             (ack: any) => {
               if (ack) {
-                if (ack.status === 'waiting_approval') {
+                if (ack.isWaiting || ack.status === 'waiting_approval') {
                   setCallState((prev) => ({
                     ...prev,
                     status: 'waiting_approval',
@@ -1298,6 +1303,11 @@ export function useWebGroupCall({
                       localParticipant: { ...prev.localParticipant, isHost: ack.peerInfo.isHost },
                     }));
                   }
+                  socket.emit('chat:get-history', { roomCode }, (res: any) => {
+                    if (Array.isArray(res?.messages)) {
+                      setChat(res.messages);
+                    }
+                  });
                 }
               }
             }
@@ -2727,22 +2737,99 @@ export function useWebGroupCall({
     socket.on('hand-raise', onPeerHandRaise);
     socket.on('change-name', onPeerNameChange);
     socket.on('recording-status', onRecordingStatus);
+    const onChatMessage = (raw: any) => {
+      const msg: ChatMessage = {
+        id: raw?.id || `${raw?.socketId || 'srv'}-${raw?.ts || Date.now()}`,
+        userId: raw?.userId || raw?.socketId || 'remote',
+        name: raw?.name || raw?.userName || 'Participant',
+        text: raw?.text || '',
+        ts: raw?.ts || Date.now(),
+        ...(raw?.file
+          ? { file: raw.file }
+          : raw?.fileUrl
+          ? { file: { name: raw.fileName || 'attachment', size: 0, type: '', dataUrl: raw.fileUrl } }
+          : {}),
+      };
+      if (!msg.text && !msg.file) return;
+      setChat((p) => (p.some((x) => x.id === msg.id) ? p : [...p, msg]));
+      setUnreadChat((c) => c + 1);
+    };
+    const onPollUpsert = (poll: PollItem) => {
+      if (!poll?.id) return;
+      setPolls((prev) => {
+        const idx = prev.findIndex((p) => p.id === poll.id);
+        return idx >= 0 ? prev.map((p, i) => (i === idx ? poll : p)) : [...prev, poll];
+      });
+    };
+    const onQaUpsert = (q: QAItem) => {
+      if (!q?.id) return;
+      setQuestions((prev) => {
+        const idx = prev.findIndex((item) => item.id === q.id);
+        return idx >= 0 ? prev.map((item, i) => (i === idx ? q : item)) : [...prev, q];
+      });
+    };
+    const onRecordingStarted = (payload: any) => {
+      const name = payload?.userName || 'Someone';
+      setRemoteRecorders((prev) => (prev.includes(name) ? prev : [...prev, name]));
+    };
+    const onRecordingStopped = () => {
+      setRemoteRecorders([]);
+    };
+    const onRoomLocked = (payload: any) => {
+      setRemovedNotice(payload?.reason || 'This meeting is locked by the host.');
+      leaveGroupCallRef.current?.();
+    };
+    const onBreakoutAssigned = (payload: any) => {
+      const code = payload?.subRoomCode || payload?.breakoutRoomCode;
+      if (code) {
+        setBreakoutAssignment({ ...payload, breakoutRoomCode: code });
+      }
+    };
+    const onBreakoutClosed = (payload: any) => {
+      setBreakoutAssignment(null);
+      setCallState((prev) => ({
+        ...prev,
+        hostNotification: payload?.mainRoomCode
+          ? 'Breakout rooms closed. Returning to main meeting.'
+          : 'Breakout rooms closed.',
+      }));
+    };
+    const onBreakoutHelpRequested = (payload: any) => {
+      setCallState((prev) => ({
+        ...prev,
+        hostNotification: `${payload?.userName || 'A participant'} requested help in ${payload?.roomName || 'a breakout room'}.`,
+      }));
+    };
+    const onMeetingTimeWarning = (payload: any) => {
+      setNinetyMinWarning(
+        payload?.message ||
+          (payload?.remainingMinutes
+            ? `Free meeting ends in ${payload.remainingMinutes} minutes (90-min limit).`
+            : 'Free meeting limit approaching.')
+      );
+    };
+    const onMeetingEnded = () => {
+      setRemovedNotice('Meeting ended (90-minute free limit reached).');
+      leaveGroupCallRef.current?.();
+    };
+
     socket.on('chat:history', (payload: any) => {
       if (Array.isArray(payload?.messages)) {
         setChat(payload.messages);
       }
     });
-    socket.on('chat:message', (msg: ChatMessage) => {
-      if (!msg?.id) return;
-      setChat((p) => (p.some((x) => x.id === msg.id) ? p : [...p, msg]));
-      setUnreadChat((c) => c + 1);
-    });
+    socket.on('chat:message', onChatMessage);
     socket.on('polls:sync', (payload: any) => {
       if (Array.isArray(payload?.polls)) setPolls(payload.polls);
     });
+    socket.on('poll:created', onPollUpsert);
+    socket.on('poll:updated', onPollUpsert);
+    socket.on('poll:closed', onPollUpsert);
     socket.on('qa:sync', (payload: any) => {
       if (Array.isArray(payload?.questions)) setQuestions(payload.questions);
     });
+    socket.on('qa:added', onQaUpsert);
+    socket.on('qa:updated', onQaUpsert);
     socket.on('room:lock-changed', (payload: any) => {
       setIsLocked(Boolean(payload?.isLocked));
       setCallState((prev) => ({
@@ -2752,6 +2839,7 @@ export function useWebGroupCall({
           : 'The host unlocked this meeting.',
       }));
     });
+    socket.on('room:locked', onRoomLocked);
     socket.on('host:cohost-granted', () => {
       setCallState((prev) => ({
         ...prev,
@@ -2771,20 +2859,10 @@ export function useWebGroupCall({
         ),
       }));
     });
-    socket.on('breakout:assigned', (payload: any) => {
-      if (payload?.breakoutRoomCode) {
-        setBreakoutAssignment(payload);
-      }
-    });
-    socket.on('breakout:return', (payload: any) => {
-      setBreakoutAssignment(null);
-      if (payload?.mainRoomCode) {
-        setCallState((prev) => ({
-          ...prev,
-          hostNotification: 'Breakout rooms closed. Returning to main meeting.',
-        }));
-      }
-    });
+    socket.on('breakout:assigned', onBreakoutAssigned);
+    socket.on('breakout:return', onBreakoutClosed);
+    socket.on('breakout:closed', onBreakoutClosed);
+    socket.on('breakout:help-requested', onBreakoutHelpRequested);
     socket.on('caption:line', (payload: any) => {
       if (!payload?.text) return;
       const entry: CaptionEntry = {
@@ -2796,6 +2874,8 @@ export function useWebGroupCall({
       };
       setCaptionsList((prev) => [...prev.slice(-199), entry]);
     });
+    socket.on('recording-started', onRecordingStarted);
+    socket.on('recording-stopped', onRecordingStopped);
     socket.on('recording:consent-response', (payload: any) => {
       if (payload && payload.accepted === false) {
         const sid = payload.socketId || payload.userId;
@@ -2804,17 +2884,23 @@ export function useWebGroupCall({
         }
       }
     });
+    socket.on('meeting:time-warning', onMeetingTimeWarning);
+    socket.on('meeting-ended', onMeetingEnded);
     // Waiting room events
     socket.on('room:waiting-approval', onWaitingApproval);
     socket.on('room:admitted', onAdmitted);
+    socket.on('admitted-to-room', onAdmitted);
     socket.on('room:denied', onDenied);
+    socket.on('rejected-from-room', onDenied);
     socket.on('room:knock-request', onKnockRequest);
+    socket.on('user-waiting', onKnockRequest);
     // Host control events from signaling server
     socket.on('force-mute', onHostMuteAll);
     socket.on('host:mute-user', onHostMuteUser);
     socket.on('host:mute-all', onHostMuteAll);
     socket.on('host:stop-screenshare', onHostStopScreenShare);
     socket.on('host-remove', onHostRemove);
+    socket.on('kicked-from-room', onHostRemove);
     socket.on('host-controls-updated', onHostSettingsUpdate);
     socket.on('peer:host-settings', onHostSettingsUpdate);
     socket.on('host:settings-update', onHostSettingsUpdate);
@@ -2838,15 +2924,34 @@ export function useWebGroupCall({
       socket.off('hand-raise', onPeerHandRaise);
       socket.off('change-name', onPeerNameChange);
       socket.off('recording-status', onRecordingStatus);
+      socket.off('chat:message', onChatMessage);
+      socket.off('poll:created', onPollUpsert);
+      socket.off('poll:updated', onPollUpsert);
+      socket.off('poll:closed', onPollUpsert);
+      socket.off('qa:added', onQaUpsert);
+      socket.off('qa:updated', onQaUpsert);
+      socket.off('room:locked', onRoomLocked);
+      socket.off('breakout:assigned', onBreakoutAssigned);
+      socket.off('breakout:return', onBreakoutClosed);
+      socket.off('breakout:closed', onBreakoutClosed);
+      socket.off('breakout:help-requested', onBreakoutHelpRequested);
+      socket.off('recording-started', onRecordingStarted);
+      socket.off('recording-stopped', onRecordingStopped);
+      socket.off('meeting:time-warning', onMeetingTimeWarning);
+      socket.off('meeting-ended', onMeetingEnded);
       socket.off('room:waiting-approval', onWaitingApproval);
       socket.off('room:admitted', onAdmitted);
+      socket.off('admitted-to-room', onAdmitted);
       socket.off('room:denied', onDenied);
+      socket.off('rejected-from-room', onDenied);
       socket.off('room:knock-request', onKnockRequest);
+      socket.off('user-waiting', onKnockRequest);
       socket.off('force-mute', onHostMuteAll);
       socket.off('host:mute-user', onHostMuteUser);
       socket.off('host:mute-all', onHostMuteAll);
       socket.off('host:stop-screenshare', onHostStopScreenShare);
       socket.off('host-remove', onHostRemove);
+      socket.off('kicked-from-room', onHostRemove);
       socket.off('host-controls-updated', onHostSettingsUpdate);
       socket.off('peer:host-settings', onHostSettingsUpdate);
       socket.off('host:settings-update', onHostSettingsUpdate);
@@ -2919,6 +3024,12 @@ export function useWebGroupCall({
       };
       setChat((p) => [...p, m]);
       broadcast({ type: 'chat', ...m });
+      socket?.emit('chat:send', {
+        roomCode: stateRef.current.roomId,
+        text,
+        fileUrl: file?.dataUrl,
+        fileName: file?.name,
+      });
       socket?.emit('chat:message', { roomId: stateRef.current.roomId, message: m });
     },
     [broadcast, currentUser.id, socket]
@@ -3049,6 +3160,7 @@ export function useWebGroupCall({
   const admitParticipant = useCallback(
     (targetSocketId: string) => {
       if (!socket) return;
+      socket.emit('admit-user', { targetSocketId });
       socket.emit('host:admit-entry', {
         targetId: targetSocketId,
         roomId: stateRef.current.roomId,
@@ -3064,6 +3176,7 @@ export function useWebGroupCall({
   const denyParticipant = useCallback(
     (targetSocketId: string) => {
       if (!socket) return;
+      socket.emit('reject-user', { targetSocketId });
       socket.emit('host:deny-entry', {
         targetId: targetSocketId,
         roomId: stateRef.current.roomId,
@@ -3102,8 +3215,22 @@ export function useWebGroupCall({
           resolve({ ok: true });
           return;
         }
+        let settled = false;
+        const finish = (res: { ok: boolean; error?: string }) => {
+          if (settled) return;
+          settled = true;
+          resolve(res);
+        };
+        const timer = window.setTimeout(() => finish({ ok: true }), 600);
+        socket.emit('start-recording', { roomId: stateRef.current.roomId, recordingType: recType }, (res: any) => {
+          window.clearTimeout(timer);
+          finish(res || { ok: true });
+        });
         socket.emit('recording:start', { roomId: stateRef.current.roomId, recordingType: recType }, (res: any) => {
-          resolve(res || { ok: true });
+          if (res && res.ok === false) {
+            window.clearTimeout(timer);
+            finish(res);
+          }
         });
       });
     },
@@ -3111,6 +3238,7 @@ export function useWebGroupCall({
   );
 
   const notifyRecordingStop = useCallback(() => {
+    socket?.emit('stop-recording', { roomId: stateRef.current.roomId });
     socket?.emit('recording:stop', { roomId: stateRef.current.roomId });
   }, [socket]);
 
@@ -3307,10 +3435,21 @@ export function useWebGroupCall({
   const toggleLockRoom = useCallback(() => {
     const next = !isLocked;
     setIsLocked(next);
+    socket?.emit('room:lock', { locked: next });
     socket?.emit('host:lock-room', { roomId: stateRef.current.roomId, locked: next });
   }, [isLocked, socket]);
 
   const updateLinkSettings = useCallback((expiresInMinutes: number, oneTimeLink: boolean) => {
+    socket?.emit('room:create-invite', { expiresInMinutes, oneTime: oneTimeLink }, (res: any) => {
+      if (res?.inviteToken && typeof window !== 'undefined') {
+        const inviteUrl = `${window.location.origin}/?room=${encodeURIComponent(stateRef.current.roomId || '')}&inviteToken=${encodeURIComponent(res.inviteToken)}`;
+        navigator.clipboard?.writeText(inviteUrl).catch(() => {});
+        setCallState((prev) => ({
+          ...prev,
+          hostNotification: `Invite link copied (${oneTimeLink ? 'one-time' : `${expiresInMinutes}m expiry`}).`,
+        }));
+      }
+    });
     socket?.emit('host:link-settings', {
       roomId: stateRef.current.roomId,
       expiresInMinutes,
@@ -3323,7 +3462,18 @@ export function useWebGroupCall({
   }, [socket]);
 
   const votePoll = useCallback((pollId: string, optionId: string) => {
-    socket?.emit('poll:vote', { roomId: stateRef.current.roomId, pollId, optionId });
+    const poll = polls.find((p) => p.id === pollId);
+    const optionIndex = poll ? poll.options.findIndex((o) => o.id === optionId) : 0;
+    socket?.emit('poll:vote', {
+      roomId: stateRef.current.roomId,
+      pollId,
+      optionId,
+      optionIndex: Math.max(0, optionIndex),
+    });
+  }, [polls, socket]);
+
+  const closePoll = useCallback((pollId: string) => {
+    socket?.emit('poll:close', { roomId: stateRef.current.roomId, pollId });
   }, [socket]);
 
   const askQuestion = useCallback((text: string) => {
@@ -3334,12 +3484,26 @@ export function useWebGroupCall({
     socket?.emit('qa:upvote', { roomId: stateRef.current.roomId, questionId });
   }, [socket]);
 
+  const answerQuestion = useCallback((questionId: string) => {
+    socket?.emit('qa:answer', { roomId: stateRef.current.roomId, questionId });
+  }, [socket]);
+
   const openBreakoutRooms = useCallback((assignments: { socketId: string; breakoutRoomCode: string; roomName: string }[]) => {
+    const roomNames = Array.from(new Set(assignments.map((a) => a.roomName)));
+    socket?.emit('breakout:create', { count: roomNames.length || 2, roomNames });
     socket?.emit('breakout:open', { roomId: stateRef.current.roomId, assignments });
   }, [socket]);
 
   const closeBreakoutRooms = useCallback((mainRoomCode?: string) => {
     socket?.emit('breakout:close', { mainRoomCode: mainRoomCode || stateRef.current.roomId });
+  }, [socket]);
+
+  const broadcastBreakout = useCallback((message: string) => {
+    socket?.emit('breakout:broadcast', { message });
+  }, [socket]);
+
+  const askBreakoutHelp = useCallback((roomName: string) => {
+    socket?.emit('breakout:ask-help', { roomName });
   }, [socket]);
 
   const respondRecordingConsent = useCallback((accepted: boolean) => {
@@ -3385,8 +3549,10 @@ export function useWebGroupCall({
     questions,
     createPoll,
     votePoll,
+    closePoll,
     askQuestion,
     upvoteQuestion,
+    answerQuestion,
     captionsEnabled,
     captionLang,
     setCaptionLang,
@@ -3395,6 +3561,8 @@ export function useWebGroupCall({
     breakoutAssignment,
     openBreakoutRooms,
     closeBreakoutRooms,
+    broadcastBreakout,
+    askBreakoutHelp,
     recordingConsentPrompt,
     declinedRecorderIds,
     respondRecordingConsent,
