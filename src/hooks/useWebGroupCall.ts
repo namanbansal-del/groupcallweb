@@ -2787,22 +2787,28 @@ export function useWebGroupCall({
       if (!newHostSocketId) return;
 
       const isMeNowHost = socket?.id === newHostSocketId || currentUser.id === newHost.userId;
-      setCallState((prev) => ({
-        ...prev,
-        isHost: isMeNowHost,
-        hostSocketId: newHostSocketId,
-        hostNotification: isMeNowHost
-          ? 'You are now the meeting host.'
-          : `${newHost.userName || 'A participant'} is now the meeting host.`,
-        participants: prev.participants.map((p) => ({
-          ...p,
-          isHost: p.socketId === newHostSocketId || p.id === newHostSocketId,
-        })),
-        localParticipant: {
-          ...prev.localParticipant,
+      setCallState((prev) => {
+        const matched = prev.participants.find(
+          (p) => p.socketId === newHostSocketId || p.id === newHostSocketId
+        );
+        const displayName = matched?.name || newHost.userName || 'A participant';
+        return {
+          ...prev,
           isHost: isMeNowHost,
-        },
-      }));
+          hostSocketId: newHostSocketId,
+          hostNotification: isMeNowHost
+            ? 'You are now the meeting host.'
+            : `${displayName} is now the meeting host.`,
+          participants: prev.participants.map((p) => ({
+            ...p,
+            isHost: p.socketId === newHostSocketId || p.id === newHostSocketId,
+          })),
+          localParticipant: {
+            ...prev.localParticipant,
+            isHost: isMeNowHost,
+          },
+        };
+      });
     };
 
     const onRecordingStatus = (payload: any = {}) => {
