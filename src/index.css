@@ -5286,7 +5286,7 @@ body,
 /* ── Chat Panel Layout Shrink & Clickable Links (BUG-17) ────────────────── */
 @media (min-width: 769px) {
   .call-stage-area.panel-open {
-    width: calc(100% - 360px);
+    width: calc(100% - 376px);
     transition: width 0.2s ease;
   }
 }

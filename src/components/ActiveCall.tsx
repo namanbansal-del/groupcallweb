@@ -620,7 +620,7 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call, serverUrl = '' }) 
       )}
 
       {/* Main Calling Stage */}
-      <main className={`call-stage-area ${isChatOpen ? 'panel-open' : ''}`}>
+      <main className={`call-stage-area ${isChatOpen || isDrawerOpen ? 'panel-open' : ''}`}>
         {/* Previous Page Arrow */}
         {!isAnyScreenSharing && safePage > 0 && (
           <button
