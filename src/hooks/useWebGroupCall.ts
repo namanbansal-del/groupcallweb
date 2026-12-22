@@ -513,6 +513,24 @@ export function useWebGroupCall({
             setUnreadChat((n) => n + 1);
             return;
           }
+          if (data.type === 'caption' && data.text) {
+            const entry: CaptionEntry = {
+              id: data.id || `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              userName: data.userName || 'Speaker',
+              text: data.text,
+              lang: data.lang || 'en-IN',
+              ts: data.ts || Date.now(),
+            };
+            setCaptionsList((prev) => {
+              const idx = prev.findIndex((c) => c.id === entry.id);
+              if (idx >= 0) {
+                return prev.map((c, i) => (i === idx ? entry : c));
+              }
+              return [...prev.slice(-199), entry];
+            });
+            return;
+          }
+
           if (data.type === 'reaction') {
             pushReaction(data.emoji, data.name);
             return;
@@ -3008,14 +3026,26 @@ export function useWebGroupCall({
     socket.on('breakout:help-requested', onBreakoutHelpRequested);
     socket.on('caption:line', (payload: any) => {
       if (!payload?.text) return;
+      if (
+        (payload.socketId && payload.socketId === socket?.id) ||
+        (payload.userId && payload.userId === currentUser.id)
+      ) {
+        return;
+      }
       const entry: CaptionEntry = {
-        id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        id: payload.id || `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         userName: payload.userName || 'Speaker',
         text: payload.text,
         lang: payload.lang || 'en-IN',
         ts: payload.ts || Date.now(),
       };
-      setCaptionsList((prev) => [...prev.slice(-199), entry]);
+      setCaptionsList((prev) => {
+        const idx = prev.findIndex((c) => c.id === entry.id);
+        if (idx >= 0) {
+          return prev.map((c, i) => (i === idx ? entry : c));
+        }
+        return [...prev.slice(-199), entry];
+      });
     });
     socket.on('recording-started', onRecordingStarted);
     socket.on('recording-stopped', onRecordingStopped);
@@ -3628,21 +3658,58 @@ export function useWebGroupCall({
     try {
       const rec = new SpeechRec();
       rec.continuous = true;
-      rec.interimResults = false;
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
       rec.lang = captionLang;
+      let activeUtteranceId = `cap_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      let lastInterimBroadcast = 0;
+
       rec.onresult = (event: any) => {
         const last = event.results[event.results.length - 1];
         const text = last?.[0]?.transcript?.trim();
         if (!text || stateRef.current.isMuted) return;
+
+        // Prevent speaker-bleed: if a remote participant is speaking and local mic is NOT active, skip attributing to local user
+        const remoteSpeaking = stateRef.current.participants.some((p) => p.isSpeaking && !p.isMuted);
+        if (remoteSpeaking && !stateRef.current.localParticipant.isSpeaking) {
+          return;
+        }
+
+        const isFinal = Boolean(last.isFinal);
         const entry: CaptionEntry = {
-          id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          id: activeUtteranceId,
           userName: stateRef.current.localParticipant.name,
           text,
           lang: captionLang,
           ts: Date.now(),
         };
-        setCaptionsList((prev) => [...prev.slice(-199), entry]);
-        socket?.emit('caption:line', { roomId: stateRef.current.roomId, text, lang: captionLang });
+
+        setCaptionsList((prev) => {
+          const idx = prev.findIndex((c) => c.id === entry.id);
+          if (idx >= 0) {
+            return prev.map((c, i) => (i === idx ? entry : c));
+          }
+          return [...prev.slice(-199), entry];
+        });
+
+        const now = Date.now();
+        if (isFinal || now - lastInterimBroadcast > 220) {
+          lastInterimBroadcast = now;
+          broadcast({ type: 'caption', ...entry });
+          socket?.emit('caption:line', {
+            id: entry.id,
+            roomId: stateRef.current.roomId,
+            userName: entry.userName,
+            userId: currentUser.id,
+            text,
+            lang: captionLang,
+            ts: entry.ts,
+          });
+        }
+
+        if (isFinal) {
+          activeUtteranceId = `cap_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        }
       };
       rec.onend = () => {
         if (speechRecRef.current === rec) {

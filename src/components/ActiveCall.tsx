@@ -762,10 +762,12 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call, serverUrl = '' }) 
             </div>
             <div className="live-captions-text">
               {captionsList.length > 0 ? (
-                <>
-                  <strong>{captionsList[captionsList.length - 1].userName}: </strong>
-                  <span>{captionsList[captionsList.length - 1].text}</span>
-                </>
+                captionsList.slice(-2).map((c) => (
+                  <div key={c.id} style={{ lineHeight: 1.35, marginBottom: 2 }}>
+                    <strong>{c.userName}: </strong>
+                    <span>{c.text}</span>
+                  </div>
+                ))
               ) : (
                 <span style={{ color: '#94A3B8' }}>Listening for speech…</span>
               )}
