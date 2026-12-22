@@ -76,7 +76,7 @@ export const Lobby: React.FC<LobbyProps> = ({
   defaultName = '',
   defaultRoomId,
   serverUrl,
-  onUpdateServerUrl,
+  onUpdateServerUrl: _onUpdateServerUrl,
   isSocketConnected = false,
 }) => {
   const [authenticatedUser, setAuthenticatedUser] = useState<AuthUser | null>(() => {
@@ -157,9 +157,7 @@ export const Lobby: React.FC<LobbyProps> = ({
 
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [permissionBanner, setPermissionBanner] = useState<string | null>(null);
-  const [showServerConfig, setShowServerConfig] = useState(false);
   const [showScheduleModal, setShowScheduleModal] = useState(false);
-  const [customServerUrl, setCustomServerUrl] = useState(serverUrl);
   const [isJoining, setIsJoining] = useState(false);
 
   // Host secret exists only for rooms created by this user (BUG-21)
@@ -621,7 +619,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                   {audioInputs.length === 0 && <option value="">Default Microphone</option>}
                   {audioInputs.map((d, idx) => (
                     <option key={d.deviceId || idx} value={d.deviceId}>
-                      {d.label || `Microphone ${idx + 1}`}
+                      {(d.label || `Microphone ${idx + 1}`).replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)/gi, '').replace(/^Default\s*-\s*/i, '')}
                     </option>
                   ))}
                 </select>
@@ -643,7 +641,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                   {videoInputs.length === 0 && <option value="">Default Camera</option>}
                   {videoInputs.map((d, idx) => (
                     <option key={d.deviceId || idx} value={d.deviceId}>
-                      {d.label || `Camera ${idx + 1}`}
+                      {(d.label || `Camera ${idx + 1}`).replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)/gi, '').replace(/^Default\s*-\s*/i, '')}
                     </option>
                   ))}
                 </select>
@@ -665,7 +663,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                   {audioOutputs.length === 0 && <option value="">Default Speaker</option>}
                   {audioOutputs.map((d, idx) => (
                     <option key={d.deviceId || idx} value={d.deviceId}>
-                      {d.label || `Speaker ${idx + 1}`}
+                      {(d.label || `Speaker ${idx + 1}`).replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)/gi, '').replace(/^Default\s*-\s*/i, '')}
                     </option>
                   ))}
                 </select>
@@ -697,7 +695,7 @@ export const Lobby: React.FC<LobbyProps> = ({
               <div className="lobby-header-top-row">
                 <div className="lobby-badge">
                   <Users size={16} color="#2563EB" />
-                  <span>GroupCall 50 Web</span>
+                  <span>Techugo Meet</span>
                 </div>
 
                 {authenticatedUser ? (
@@ -779,7 +777,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                     }}
                   >
                     <Dices size={14} />
-                    <span>New Clean Room</span>
+                    <span>New Room</span>
                   </button>
                 </div>
                 <input
@@ -794,13 +792,6 @@ export const Lobby: React.FC<LobbyProps> = ({
                 />
               </div>
 
-              {isMeetingCreator && (
-                <div className="host-creator-badge">
-                  <Shield size={15} color="#2563EB" />
-                  <span>You created this meeting room — you will join as Host.</span>
-                </div>
-              )}
-
               {permissionBanner && (
                 <div className="server-warning-box" style={{ marginBottom: '10px' }}>
                   {permissionBanner}
@@ -808,11 +799,12 @@ export const Lobby: React.FC<LobbyProps> = ({
               )}
 
               <button type="submit" className="join-submit-btn" disabled={isJoining}>
+                {isMeetingCreator && !isJoining && <Shield size={16} />}
                 <span>
                   {isJoining
                     ? 'Requesting permissions...'
                     : isMeetingCreator
-                    ? 'Start Meeting as Host 👑'
+                    ? 'Start Meeting as Host'
                     : isInviteLink || !authenticatedUser
                     ? 'Ask to Join Meeting'
                     : 'Join Video Meeting'}
@@ -827,7 +819,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                   onClick={() => setShowAuthModal(true)}
                 >
                   <LogIn size={15} />
-                  <span>Sign In / Sign Up (Optional)</span>
+                  <span>Sign In / Sign Up</span>
                 </button>
               )}
 
@@ -837,65 +829,15 @@ export const Lobby: React.FC<LobbyProps> = ({
                 onClick={() => setShowScheduleModal(true)}
               >
                 <Calendar size={15} />
-                <span>Schedule Meeting &amp; Calendar Invite</span>
+                <span>Schedule a Meeting</span>
               </button>
             </form>
 
-            {/* Server Connection Status Bar */}
-            <div className="server-config-section">
-              <div className="server-status-bar">
-                <span
-                  className={`server-status-pill ${
-                    isSocketConnected ? 'status-connected' : 'status-disconnected'
-                  }`}
-                >
-                  <span className="status-dot" />
-                  {isSocketConnected ? 'Server Online' : 'Server Disconnected'}
-                </span>
-
-                <button
-                  type="button"
-                  className="server-config-toggle"
-                  onClick={() => setShowServerConfig(!showServerConfig)}
-                >
-                  <span>Change Server URL</span>
-                </button>
+            {!isSocketConnected && (
+              <div className="server-warning-box" style={{ marginTop: 12 }}>
+                Connecting to Techugo meeting service…
               </div>
-
-              {!isSocketConnected && (
-                <div className="server-warning-box">
-                  Cannot reach signaling server at <code>{serverUrl}</code>. Multiple users
-                  cannot see each other without a connected signaling server.
-                </div>
-              )}
-
-              {showServerConfig && (
-                <div className="server-config-card">
-                  <label className="server-config-label">
-                    Backend Signaling Server URL:
-                  </label>
-                  <div className="server-input-row">
-                    <input
-                      type="text"
-                      className="server-input"
-                      placeholder="e.g. https://tech.techugo.com:1065"
-                      value={customServerUrl}
-                      onChange={(e) => setCustomServerUrl(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="server-save-btn"
-                      onClick={() => {
-                        onUpdateServerUrl(customServerUrl.trim());
-                        setShowServerConfig(false);
-                      }}
-                    >
-                      Save & Connect
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
+            )}
           </div>
         </div>
       </div>
