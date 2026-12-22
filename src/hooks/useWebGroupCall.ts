@@ -274,15 +274,14 @@ export function useWebGroupCall({
       const primaryId = info.id || info.socketId || info.userId;
       if (!primaryId) return list;
 
-      // Never add self or kicked participants as a remote participant
+      // Never add self or recently kicked socketId as a remote participant
       if (
         primaryId === myUserId ||
         primaryId === mySocketId ||
         info.socketId === mySocketId ||
         info.userId === myUserId ||
-        kickedPeerIdsRef.current.has(primaryId) ||
         (info.socketId && kickedPeerIdsRef.current.has(info.socketId)) ||
-        (info.userId && kickedPeerIdsRef.current.has(info.userId))
+        (!info.socketId && kickedPeerIdsRef.current.has(primaryId))
       ) {
         return list;
       }
@@ -457,8 +456,10 @@ export function useWebGroupCall({
               setRemovedNotice('You were removed from the meeting by the host.');
             } else if (data.targetId || data.targetUserId) {
               const tid = data.targetId || data.targetUserId;
-              if (data.targetId) kickedPeerIdsRef.current.add(data.targetId);
-              if (data.targetUserId) kickedPeerIdsRef.current.add(data.targetUserId);
+              if (data.targetId) {
+                kickedPeerIdsRef.current.add(data.targetId);
+                window.setTimeout(() => kickedPeerIdsRef.current.delete(data.targetId), 15000);
+              }
               const pc = peersRef.current.get(tid);
               if (pc) {
                 pc.close();
@@ -2235,6 +2236,7 @@ export function useWebGroupCall({
     const targetId = payload?.targetSocketId || payload?.targetId || payload?.socketId;
     if (targetId && targetId !== socket?.id && targetId !== currentUser.id) {
       kickedPeerIdsRef.current.add(targetId);
+      window.setTimeout(() => kickedPeerIdsRef.current.delete(targetId), 15000);
       const pc = peersRef.current.get(targetId);
       if (pc) {
         pc.close();
@@ -2428,10 +2430,9 @@ export function useWebGroupCall({
         socketId === socket.id ||
         socketId === currentUser.id ||
         userId === currentUser.id ||
-        kickedPeerIdsRef.current.has(socketId) ||
-        kickedPeerIdsRef.current.has(userId)
+        kickedPeerIdsRef.current.has(socketId)
       ) {
-        return; // Ignore self or kicked peer
+        return; // Ignore self or kicked old socket
       }
 
 
@@ -3274,9 +3275,8 @@ export function useWebGroupCall({
       );
       const targetSocketId = target?.socketId || peerId;
       const targetUserId = target?.userId || peerId;
-      kickedPeerIdsRef.current.add(peerId);
       kickedPeerIdsRef.current.add(targetSocketId);
-      kickedPeerIdsRef.current.add(targetUserId);
+      window.setTimeout(() => kickedPeerIdsRef.current.delete(targetSocketId), 15000);
       const payload = {
         targetId: targetSocketId,
         targetSocketId,
