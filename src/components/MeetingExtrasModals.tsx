@@ -119,23 +119,29 @@ export const PollsQAModal: React.FC<{
               </div>
             )}
             {polls.length === 0 && <p style={{ color: '#94A3B8', fontSize: 13 }}>No polls yet.</p>}
-            {polls.map((poll) => {
-              const totalVotes = poll.options.reduce((s, o) => s + o.votes.length, 0);
+            {(Array.isArray(polls) ? polls : []).map((poll) => {
+              const safeOpts = Array.isArray(poll?.options) ? poll.options : [];
+              const getCount = (o: any) =>
+                Array.isArray(o?.votes) ? o.votes.length : Number(o?.votes ?? o?.count ?? 0) || 0;
+              const totalVotes = safeOpts.reduce((s, o) => s + getCount(o), 0);
               return (
-                <div key={poll.id} className="extra-card-box">
+                <div key={poll.id || poll.question} className="extra-card-box">
                   <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>{poll.question}</div>
-                  {poll.options.map((opt) => {
-                    const pct = totalVotes ? Math.round((opt.votes.length / totalVotes) * 100) : 0;
-                    const voted = opt.votes.includes(selfId);
+                  {safeOpts.map((rawOpt: any, idx: number) => {
+                    const opt = typeof rawOpt === 'string' ? { id: String(idx), text: rawOpt, votes: [] } : rawOpt;
+                    const optId = opt?.id ?? String(idx);
+                    const count = getCount(opt);
+                    const pct = totalVotes ? Math.round((count / totalVotes) * 100) : 0;
+                    const voted = Array.isArray(opt?.votes) ? opt.votes.includes(selfId) : false;
                     return (
                       <button
-                        key={opt.id}
+                        key={optId}
                         type="button"
                         className={`poll-option-btn ${voted ? 'voted' : ''}`}
-                        onClick={() => onVotePoll(poll.id, opt.id)}
+                        onClick={() => onVotePoll(poll.id, optId)}
                       >
-                        <span>{opt.text}</span>
-                        <span>{opt.votes.length} ({pct}%)</span>
+                        <span>{opt?.text || `Option ${idx + 1}`}</span>
+                        <span>{count} ({pct}%)</span>
                       </button>
                     );
                   })}
@@ -167,22 +173,27 @@ export const PollsQAModal: React.FC<{
               </button>
             </div>
             {questions.length === 0 && <p style={{ color: '#94A3B8', fontSize: 13 }}>No questions asked yet.</p>}
-            {questions.map((q) => (
-              <div key={q.id} className="extra-card-box" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-                <div>
-                  <div style={{ fontSize: 13, fontWeight: 600 }}>{q.text}</div>
-                  <div style={{ fontSize: 11, color: '#94A3B8' }}>Asked by {q.author}</div>
+            {(Array.isArray(questions) ? questions : []).map((q) => {
+              const upCount = Array.isArray(q?.upvotes)
+                ? q.upvotes.length
+                : Number((q as any)?.upvotes ?? (q as any)?.upvoteCount ?? 0) || 0;
+              return (
+                <div key={q.id || q.text} className="extra-card-box" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                  <div>
+                    <div style={{ fontSize: 13, fontWeight: 600 }}>{q.text}</div>
+                    <div style={{ fontSize: 11, color: '#94A3B8' }}>Asked by {q.author || 'Participant'}</div>
+                  </div>
+                  <button
+                    type="button"
+                    className="lobby-test-speaker-btn"
+                    onClick={() => onUpvoteQuestion(q.id)}
+                    style={{ display: 'flex', alignItems: 'center', gap: 4 }}
+                  >
+                    <ThumbsUp size={12} /> {upCount}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  className="lobby-test-speaker-btn"
-                  onClick={() => onUpvoteQuestion(q.id)}
-                  style={{ display: 'flex', alignItems: 'center', gap: 4 }}
-                >
-                  <ThumbsUp size={12} /> {q.upvotes.length}
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

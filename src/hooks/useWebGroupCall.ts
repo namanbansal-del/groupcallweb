@@ -571,6 +571,51 @@ export function useWebGroupCall({
             return;
           }
 
+          if (data.type === 'poll:upsert' && data.poll) {
+            setPolls((prev) => {
+              const idx = prev.findIndex((p) => p.id === data.poll.id);
+              return idx >= 0 ? prev.map((p, i) => (i === idx ? data.poll : p)) : [...prev, data.poll];
+            });
+            return;
+          }
+
+          if (data.type === 'poll:vote' && data.pollId) {
+            setPolls((prev) =>
+              prev.map((p) =>
+                p.id !== data.pollId
+                  ? p
+                  : {
+                      ...p,
+                      options: p.options.map((o) => {
+                        const clean = (Array.isArray(o.votes) ? o.votes : []).filter((u) => u !== data.userId);
+                        return o.id === data.optionId ? { ...o, votes: [...clean, data.userId] } : { ...o, votes: clean };
+                      }),
+                    }
+              )
+            );
+            return;
+          }
+
+          if (data.type === 'qa:upsert' && data.question) {
+            setQuestions((prev) => {
+              const idx = prev.findIndex((q) => q.id === data.question.id);
+              return idx >= 0 ? prev.map((q, i) => (i === idx ? data.question : q)) : [...prev, data.question];
+            });
+            return;
+          }
+
+          if (data.type === 'qa:upvote' && data.questionId) {
+            setQuestions((prev) =>
+              prev.map((q) => {
+                if (q.id !== data.questionId) return q;
+                const list = Array.isArray(q.upvotes) ? q.upvotes : [];
+                const has = list.includes(data.userId);
+                return { ...q, upvotes: has ? list.filter((u) => u !== data.userId) : [...list, data.userId] };
+              })
+            );
+            return;
+          }
+
           if (data.type === 'reaction') {
             pushReaction(data.emoji, data.name);
             return;
@@ -2977,17 +3022,57 @@ export function useWebGroupCall({
       });
       setUnreadChat((c) => c + 1);
     };
-    const onPollUpsert = (poll: PollItem) => {
-      if (!poll?.id) return;
+    const normalizePoll = (raw: any): PollItem | null => {
+      if (!raw?.question) return null;
+      const rawOpts = Array.isArray(raw.options) ? raw.options : [];
+      return {
+        id: raw.id || `poll_${raw.createdAt || Date.now()}`,
+        question: raw.question,
+        createdBy: raw.createdBy || 'Host',
+        createdAt: raw.createdAt || Date.now(),
+        options: rawOpts.map((o: any, idx: number) =>
+          typeof o === 'string'
+            ? { id: String(idx), text: o, votes: [] }
+            : {
+                id: o?.id ?? String(idx),
+                text: o?.text ?? `Option ${idx + 1}`,
+                votes: Array.isArray(o?.votes) ? o.votes : [],
+                ...(typeof o?.votes === 'number' ? { count: o.votes } : {}),
+              }
+        ),
+      };
+    };
+    const normalizeQa = (raw: any): QAItem | null => {
+      if (!raw?.text) return null;
+      return {
+        id: raw.id || `qa_${raw.createdAt || Date.now()}`,
+        text: raw.text,
+        author: raw.author || raw.userName || 'Participant',
+        upvotes: Array.isArray(raw.upvotes) ? raw.upvotes : [],
+        createdAt: raw.createdAt || Date.now(),
+      };
+    };
+    const onPollUpsert = (rawPoll: any) => {
+      const poll = normalizePoll(rawPoll);
+      if (!poll) return;
       setPolls((prev) => {
-        const idx = prev.findIndex((p) => p.id === poll.id);
+        const idx = prev.findIndex(
+          (p) =>
+            p.id === poll.id ||
+            (p.question === poll.question && Math.abs((p.createdAt || 0) - (poll.createdAt || 0)) < 5000)
+        );
         return idx >= 0 ? prev.map((p, i) => (i === idx ? poll : p)) : [...prev, poll];
       });
     };
-    const onQaUpsert = (q: QAItem) => {
-      if (!q?.id) return;
+    const onQaUpsert = (rawQ: any) => {
+      const q = normalizeQa(rawQ);
+      if (!q) return;
       setQuestions((prev) => {
-        const idx = prev.findIndex((item) => item.id === q.id);
+        const idx = prev.findIndex(
+          (item) =>
+            item.id === q.id ||
+            (item.text === q.text && Math.abs((item.createdAt || 0) - (q.createdAt || 0)) < 5000)
+        );
         return idx >= 0 ? prev.map((item, i) => (i === idx ? q : item)) : [...prev, q];
       });
     };
@@ -3834,34 +3919,89 @@ export function useWebGroupCall({
   }, [socket]);
 
   const createPoll = useCallback((question: string, options: string[]) => {
-    socket?.emit('poll:create', { roomId: stateRef.current.roomId, question, options });
-  }, [socket]);
+    const poll: PollItem = {
+      id: `poll_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      question,
+      options: options.map((text, idx) => ({ id: String(idx), text, votes: [] })),
+      createdBy: stateRef.current.localParticipant.name,
+      createdAt: Date.now(),
+    };
+    setPolls((prev) => [...prev, poll]);
+    broadcast({ type: 'poll:upsert', poll });
+    socket?.emit('poll:create', {
+      id: poll.id,
+      roomId: stateRef.current.roomId,
+      roomCode: stateRef.current.roomId,
+      question,
+      options,
+    });
+  }, [broadcast, socket]);
 
   const votePoll = useCallback((pollId: string, optionId: string) => {
     const poll = polls.find((p) => p.id === pollId);
     const optionIndex = poll ? poll.options.findIndex((o) => o.id === optionId) : 0;
+    setPolls((prev) =>
+      prev.map((p) =>
+        p.id !== pollId
+          ? p
+          : {
+              ...p,
+              options: p.options.map((o) => {
+                const clean = (Array.isArray(o.votes) ? o.votes : []).filter((u) => u !== currentUser.id);
+                return o.id === optionId ? { ...o, votes: [...clean, currentUser.id] } : { ...o, votes: clean };
+              }),
+            }
+      )
+    );
+    broadcast({ type: 'poll:vote', pollId, optionId, userId: currentUser.id });
     socket?.emit('poll:vote', {
       roomId: stateRef.current.roomId,
+      roomCode: stateRef.current.roomId,
       pollId,
       optionId,
       optionIndex: Math.max(0, optionIndex),
     });
-  }, [polls, socket]);
+  }, [broadcast, currentUser.id, polls, socket]);
 
   const closePoll = useCallback((pollId: string) => {
-    socket?.emit('poll:close', { roomId: stateRef.current.roomId, pollId });
+    socket?.emit('poll:close', { roomId: stateRef.current.roomId, roomCode: stateRef.current.roomId, pollId });
   }, [socket]);
 
   const askQuestion = useCallback((text: string) => {
-    socket?.emit('qa:ask', { roomId: stateRef.current.roomId, text });
-  }, [socket]);
+    const q: QAItem = {
+      id: `qa_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      text,
+      author: stateRef.current.localParticipant.name,
+      upvotes: [],
+      createdAt: Date.now(),
+    };
+    setQuestions((prev) => [...prev, q]);
+    broadcast({ type: 'qa:upsert', question: q });
+    socket?.emit('qa:ask', {
+      id: q.id,
+      roomId: stateRef.current.roomId,
+      roomCode: stateRef.current.roomId,
+      text,
+      author: q.author,
+      userName: q.author,
+    });
+  }, [broadcast, socket]);
 
   const upvoteQuestion = useCallback((questionId: string) => {
-    socket?.emit('qa:upvote', { roomId: stateRef.current.roomId, questionId });
-  }, [socket]);
+    setQuestions((prev) =>
+      prev.map((q) => {
+        if (q.id !== questionId) return q;
+        const list = Array.isArray(q.upvotes) ? q.upvotes : [];
+        const has = list.includes(currentUser.id);
+        return { ...q, upvotes: has ? list.filter((u) => u !== currentUser.id) : [...list, currentUser.id] };
+      })
+    );
+    broadcast({ type: 'qa:upvote', questionId, userId: currentUser.id });
+    socket?.emit('qa:upvote', { roomId: stateRef.current.roomId, roomCode: stateRef.current.roomId, questionId });
+  }, [broadcast, currentUser.id, socket]);
 
   const answerQuestion = useCallback((questionId: string) => {
-    socket?.emit('qa:answer', { roomId: stateRef.current.roomId, questionId });
+    socket?.emit('qa:answer', { roomId: stateRef.current.roomId, roomCode: stateRef.current.roomId, questionId });
   }, [socket]);
 
   const openBreakoutRooms = useCallback((assignments: { socketId: string; breakoutRoomCode: string; roomName: string }[]) => {
