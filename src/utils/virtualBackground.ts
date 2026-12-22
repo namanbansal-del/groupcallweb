@@ -55,13 +55,13 @@ export class VirtualBackgroundProcessor {
 
   constructor() {
     this.canvas = document.createElement('canvas');
-    this.canvas.width = 1280;
-    this.canvas.height = 720;
-    this.ctx = this.canvas.getContext('2d');
+    this.canvas.width = 960;
+    this.canvas.height = 540;
+    this.ctx = this.canvas.getContext('2d', { alpha: false });
 
     this.inputCanvas = document.createElement('canvas');
-    this.inputCanvas.width = 480;
-    this.inputCanvas.height = 270;
+    this.inputCanvas.width = 320;
+    this.inputCanvas.height = 180;
     this.inputCtx = this.inputCanvas.getContext('2d');
 
     this.rawMaskCanvas = document.createElement('canvas');
@@ -75,8 +75,8 @@ export class VirtualBackgroundProcessor {
     this.maskCtx = this.maskCanvas.getContext('2d');
 
     this.blurCanvas = document.createElement('canvas');
-    this.blurCanvas.width = 320;
-    this.blurCanvas.height = 180;
+    this.blurCanvas.width = 256;
+    this.blurCanvas.height = 144;
     this.blurCtx = this.blurCanvas.getContext('2d');
 
     this.techugoImage = new Image();
@@ -300,24 +300,22 @@ export class VirtualBackgroundProcessor {
         // 1) Live camera frame (zero latency)
         ctx.drawImage(video, 0, 0, width, height);
 
-        // 2) Keep only the person: sharpened mask, 1px feather for natural edges
+        // 2) Keep only the person: sharpened mask, bilinear smoothing feathers edges with zero blur filter cost
         ctx.globalCompositeOperation = 'destination-in';
         ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        ctx.filter = 'blur(1px)';
+        ctx.imageSmoothingQuality = 'medium';
         ctx.drawImage(this.maskCanvas, 0, 0, width, height);
-        ctx.filter = 'none';
 
         // 3) New background behind the person
         ctx.globalCompositeOperation = 'destination-over';
 
         if (this.currentMode === 'blur-light' || this.currentMode === 'blur-heavy') {
           if (this.blurCtx) {
+            // Run blur on tiny 256x144 offscreen canvas (~25x faster than blurring 960x540)
+            this.blurCtx.filter = this.currentMode === 'blur-light' ? 'blur(3px)' : 'blur(7px)';
             this.blurCtx.drawImage(video, 0, 0, this.blurCanvas.width, this.blurCanvas.height);
-            ctx.filter = this.currentMode === 'blur-light' ? 'blur(8px)' : 'blur(20px)';
-            // Oversize slightly so blur doesn't leave transparent borders
-            ctx.drawImage(this.blurCanvas, -24, -24, width + 48, height + 48);
-            ctx.filter = 'none';
+            this.blurCtx.filter = 'none';
+            ctx.drawImage(this.blurCanvas, -16, -16, width + 32, height + 32);
           }
         } else if (this.currentMode === 'image-techugo' && this.techugoImage) {
           this.drawCover(ctx, this.techugoImage, width, height);
@@ -330,11 +328,11 @@ export class VirtualBackgroundProcessor {
         ctx.restore();
       }
 
-      // Dispatch next inference: one frame in flight, ~30 FPS max
+      // Dispatch next inference: one frame in flight, ~15 FPS (camera video still renders at 30 FPS)
       const now = performance.now();
       if (this.isInferring && now - this.lastInferTime > 400) this.isInferring = false;
 
-      if (!this.isInferring && this.segmenter && this.isModelLoaded && now - this.lastInferTime >= 33) {
+      if (!this.isInferring && this.segmenter && this.isModelLoaded && now - this.lastInferTime >= 66) {
         this.isInferring = true;
         this.lastInferTime = now;
         if (this.inputCtx) {
