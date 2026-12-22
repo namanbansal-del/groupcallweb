@@ -2492,7 +2492,7 @@ export function useWebGroupCall({
     };
 
     // 3. Receiving SDP Offer
-    const onOffer = async ({ from, offer, sdp, senderId }: { from?: string; offer?: any; sdp?: any; senderId?: string }) => {
+    const onOffer = async ({ from, offer, sdp, senderId, userName, name }: { from?: string; offer?: any; sdp?: any; senderId?: string; userName?: string; name?: string }) => {
       const peerId = from || senderId;
       const remoteOffer = offer || sdp;
       if (
@@ -2503,7 +2503,7 @@ export function useWebGroupCall({
         kickedPeerIdsRef.current.has(peerId)
       ) return;
 
-      const pc = await createPeer(peerId, undefined, false);
+      const pc = await createPeer(peerId, userName || name, false);
       if (!pc) return;
 
       try {
@@ -3327,6 +3327,7 @@ export function useWebGroupCall({
       const payload = {
         targetId: targetSocketId,
         targetSocketId,
+        socketId: targetSocketId,
         userId: targetUserId,
         roomId: stateRef.current.roomId,
         roomCode: stateRef.current.roomId,
@@ -3335,6 +3336,8 @@ export function useWebGroupCall({
       socket?.emit('host:remove-user', payload);
       socket?.emit('kick-user', payload);
       socket?.emit('remove-user', payload);
+      socket?.emit('kick-participant', payload);
+      socket?.emit('remove-participant', payload);
       window.setTimeout(() => {
         const pc = peersRef.current.get(targetSocketId) || peersRef.current.get(peerId);
         if (pc) {
