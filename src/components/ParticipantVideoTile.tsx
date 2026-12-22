@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { MicOff, Hand, MonitorUp, Edit2, Pin } from 'lucide-react';
+import { MicOff, Hand, MonitorUp, Edit2, Pin, WifiOff } from 'lucide-react';
 import type { Participant } from '../types';
 
 interface ParticipantVideoTileProps {
@@ -17,8 +17,17 @@ export const ParticipantVideoTile: React.FC<ParticipantVideoTileProps> = ({
   onTogglePin,
   onRename,
 }) => {
-  const { name, isMuted, isCameraOff, isSpeaking, isHandRaised, isScreenSharing, isHost, stream } =
-    participant;
+  const {
+    name,
+    isMuted,
+    isCameraOff,
+    isSpeaking,
+    isHandRaised,
+    isScreenSharing,
+    isHost,
+    isPoorNetwork,
+    stream,
+  } = participant;
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const initial = name ? name.slice(0, 1).toUpperCase() : '?';
   const [, setTrackVersion] = useState(0);
@@ -27,6 +36,7 @@ export const ParticipantVideoTile: React.FC<ParticipantVideoTileProps> = ({
   // Check if live video tracks actually exist on this stream
   const hasLiveVideoTrack = !!(
     stream &&
+    typeof stream.getVideoTracks === 'function' &&
     stream.getVideoTracks().length > 0 &&
     stream.getVideoTracks().some((t) => t.readyState !== 'ended')
   );
@@ -62,7 +72,9 @@ export const ParticipantVideoTile: React.FC<ParticipantVideoTileProps> = ({
       const playPromise = videoEl.play();
       if (playPromise !== undefined) {
         playPromise.then(checkReady).catch((err) => {
-          console.warn('[ParticipantVideoTile] play() error:', err?.message || err);
+          if (err?.name !== 'AbortError') {
+            console.warn('[ParticipantVideoTile] play() error:', err?.message || err);
+          }
         });
       }
     } else {
@@ -154,8 +166,8 @@ export const ParticipantVideoTile: React.FC<ParticipantVideoTileProps> = ({
     };
   }, [stream, showVideo, isCameraOff, isScreenSharing, isLocal]);
 
-  // Video feed is actively visible only when frames are rendering
-  const isVideoRendering = showVideo && (isLocal || hasFrames);
+  // Video feed is actively visible only when frames are rendering and network is healthy
+  const isVideoRendering = showVideo && !isPoorNetwork && (isLocal || hasFrames);
 
   const shouldMirror = false;
 
@@ -172,7 +184,7 @@ export const ParticipantVideoTile: React.FC<ParticipantVideoTileProps> = ({
           isScreenSharing ? 'video-screenshare' : ''
         }`}
         style={{
-          display: showVideo ? 'block' : 'none',
+          display: showVideo && !isPoorNetwork ? 'block' : 'none',
           opacity: isVideoRendering ? 1 : 0,
           transition: 'opacity 0.2s ease',
         }}
@@ -185,6 +197,25 @@ export const ParticipantVideoTile: React.FC<ParticipantVideoTileProps> = ({
           <span className="avatar-center-name" title={name}>
             {name} {isLocal && '(You)'}
           </span>
+          {isPoorNetwork && (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                marginTop: 6,
+                padding: '3px 8px',
+                borderRadius: 999,
+                fontSize: 11,
+                fontWeight: 600,
+                background: 'rgba(245, 158, 11, 0.16)',
+                color: '#F59E0B',
+              }}
+            >
+              <WifiOff size={11} />
+              Poor connection
+            </span>
+          )}
         </div>
       )}
 

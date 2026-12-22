@@ -690,6 +690,28 @@ export function useWebGroupCall({
     [getOrCreateAudioContext]
   );
 
+  const applyVideoEncodingQuality = useCallback((pc: RTCPeerConnection, lowBandwidth = false) => {
+    try {
+      if (pc.signalingState === 'closed') return;
+      pc.getSenders().forEach((sender) => {
+        if (!sender.track || sender.track.kind !== 'video') return;
+        try {
+          if ('contentHint' in sender.track && !sender.track.contentHint) {
+            sender.track.contentHint = 'motion';
+          }
+          const params = sender.getParameters();
+          if (!params.encodings || params.encodings.length === 0) {
+            params.encodings = [{}];
+          }
+          params.encodings[0].maxBitrate = lowBandwidth ? 500_000 : 1_800_000;
+          params.encodings[0].maxFramerate = lowBandwidth ? 15 : 30;
+          (params as any).degradationPreference = 'maintain-resolution';
+          sender.setParameters(params).catch(() => {});
+        } catch {}
+      });
+    } catch {}
+  }, []);
+
   // ── Helper to attach/bind local media tracks to peer transceivers ──
   const attachLocalTracksToPeer = useCallback(async (pc: RTCPeerConnection) => {
     const audioTrack = localStreamRef.current?.getAudioTracks()[0];
@@ -751,7 +773,8 @@ export function useWebGroupCall({
         }
       }
     }
-  }, []);
+    applyVideoEncodingQuality(pc);
+  }, [applyVideoEncodingQuality]);
 
   // ── Create Peer Connection for a Remote Peer (socketId) ───────────
   const createPeer = useCallback(
@@ -813,6 +836,7 @@ export function useWebGroupCall({
             pc.addTransceiver('video', { direction: 'sendrecv' });
           } catch (e) {}
         }
+        applyVideoEncodingQuality(pc);
       }
 
       // P2P DataChannel setup for real name & hand-raise messaging
@@ -1159,6 +1183,7 @@ export function useWebGroupCall({
                     facingMode: 'user',
                     width: { ideal: 1280, min: 640 },
                     height: { ideal: 720, min: 360 },
+                    frameRate: { ideal: 30, max: 30 },
                     aspectRatio: { ideal: 1.7777777778 },
                   },
             });
@@ -1692,6 +1717,7 @@ export function useWebGroupCall({
             facingMode: 'user',
             width: { ideal: 1280, min: 640 },
             height: { ideal: 720, min: 360 },
+            frameRate: { ideal: 30, max: 30 },
             aspectRatio: { ideal: 1.7777777778 },
           },
         });
@@ -1724,6 +1750,7 @@ export function useWebGroupCall({
                 } catch (e) {}
               }
             }
+            applyVideoEncodingQuality(pc);
           });
         }
       } catch (err) {
@@ -3342,25 +3369,69 @@ export function useWebGroupCall({
 
   useEffect(() => {
     if (callState.status !== 'joined') return;
+    const prevBytesMap = new Map<string, { bytes: number; ts: number }>();
+
     const id = window.setInterval(async () => {
       try {
         const conn = (navigator as any).connection;
-        if (conn && (conn.effectiveType === '2g' || conn.effectiveType === 'slow-2g' || (conn.downlink && conn.downlink < 0.4))) {
-          setIsWeakNetwork(true);
-          return;
+        const localBrowserWeak = Boolean(
+          !navigator.onLine ||
+            (conn &&
+              (conn.effectiveType === '2g' ||
+                conn.effectiveType === 'slow-2g' ||
+                (conn.downlink && conn.downlink < 0.4)))
+        );
+
+        let anyWeak = localBrowserWeak;
+        const peerPoorMap = new Map<string, boolean>();
+        const now = Date.now();
+
+        for (const [sid, pc] of peersRef.current.entries()) {
+          if (pc.signalingState === 'closed') continue;
+          let peerPoor = pc.iceConnectionState === 'disconnected' || pc.iceConnectionState === 'failed';
+          try {
+            const stats = await pc.getStats();
+            stats.forEach((report: any) => {
+              if (report.type === 'candidate-pair' && report.state === 'succeeded' && report.currentRoundTripTime > 0.65) {
+                anyWeak = true;
+                peerPoor = true;
+              }
+              if (report.type === 'inbound-rtp' && report.kind === 'video' && typeof report.bytesReceived === 'number') {
+                const prev = prevBytesMap.get(sid);
+                prevBytesMap.set(sid, { bytes: report.bytesReceived, ts: now });
+                if (prev && now - prev.ts >= 1500) {
+                  const kbps = ((report.bytesReceived - prev.bytes) * 8) / ((now - prev.ts) / 1000) / 1000;
+                  if (kbps < 25 || (typeof report.framesPerSecond === 'number' && report.framesPerSecond === 0)) {
+                    peerPoor = true;
+                  }
+                }
+              }
+            });
+          } catch {}
+          peerPoorMap.set(sid, peerPoor);
         }
-        let weak = false;
-        for (const pc of peersRef.current.values()) {
-          const stats = await pc.getStats();
-          stats.forEach((report) => {
-            if (report.type === 'candidate-pair' && report.state === 'succeeded' && report.currentRoundTripTime > 0.65) {
-              weak = true;
+
+        setIsWeakNetwork(anyWeak);
+        setCallState((prev) => {
+          let changed = prev.localParticipant.isPoorNetwork !== localBrowserWeak;
+          const nextParticipants = prev.participants.map((p) => {
+            const sid = p.socketId || p.id;
+            const poor = !p.isCameraOff && Boolean(peerPoorMap.get(sid));
+            if (Boolean(p.isPoorNetwork) !== poor) {
+              changed = true;
+              return { ...p, isPoorNetwork: poor };
             }
+            return p;
           });
-        }
-        setIsWeakNetwork(weak);
+          if (!changed) return prev;
+          return {
+            ...prev,
+            localParticipant: { ...prev.localParticipant, isPoorNetwork: localBrowserWeak },
+            participants: nextParticipants,
+          };
+        });
       } catch {}
-    }, 6000);
+    }, 3000);
     return () => window.clearInterval(id);
   }, [callState.status]);
 
