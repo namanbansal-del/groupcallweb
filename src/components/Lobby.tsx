@@ -90,8 +90,8 @@ export const Lobby: React.FC<LobbyProps> = ({
   // Never force-open Sign In modal on initial load so guests can join via invite link (BUG-02)
   const [showAuthModal, setShowAuthModal] = useState<boolean>(false);
 
-  const isInviteLink = Boolean(
-    new URLSearchParams(window.location.search).get('room')
+  const [isInviteLink] = useState<boolean>(() =>
+    Boolean(defaultRoomId || new URLSearchParams(window.location.search).get('room'))
   );
 
   const [roomId, setRoomId] = useState(() => {
@@ -464,7 +464,7 @@ export const Lobby: React.FC<LobbyProps> = ({
     e.preventDefault();
     setPermissionBanner(null);
 
-    if (!authenticatedUser) {
+    if (!authenticatedUser && !isInviteLink) {
       setShowAuthModal(true);
       return;
     }
@@ -796,15 +796,15 @@ export const Lobby: React.FC<LobbyProps> = ({
               )}
 
               <button
-                type={authenticatedUser ? 'submit' : 'button'}
+                type={authenticatedUser || isInviteLink ? 'submit' : 'button'}
                 className="join-submit-btn"
                 disabled={isJoining}
-                onClick={!authenticatedUser ? () => setShowAuthModal(true) : undefined}
+                onClick={!authenticatedUser && !isInviteLink ? () => setShowAuthModal(true) : undefined}
               >
-                {!authenticatedUser && <LogIn size={16} />}
+                {!authenticatedUser && !isInviteLink && <LogIn size={16} />}
                 {authenticatedUser && isMeetingCreator && !isJoining && <Shield size={16} />}
                 <span>
-                  {!authenticatedUser
+                  {!authenticatedUser && !isInviteLink
                     ? 'Sign In / Sign Up to Join'
                     : isJoining
                     ? 'Requesting permissions...'
@@ -816,6 +816,17 @@ export const Lobby: React.FC<LobbyProps> = ({
                 </span>
                 <ArrowRight size={18} />
               </button>
+
+              {!authenticatedUser && isInviteLink && (
+                <button
+                  type="button"
+                  className="lobby-secondary-auth-btn"
+                  onClick={() => setShowAuthModal(true)}
+                >
+                  <LogIn size={15} />
+                  <span>Sign In / Sign Up (Optional)</span>
+                </button>
+              )}
 
               <button
                 type="button"
