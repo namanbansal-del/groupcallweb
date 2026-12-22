@@ -1267,7 +1267,7 @@ export function useWebGroupCall({
 
         setCallState((prev) => ({
           ...prev,
-          status: 'joined',
+          status: isHost ? 'joined' : 'joining',
           isCameraOff: actualCameraOff,
           isMuted: initialMuted,
           isHost,
@@ -1317,6 +1317,7 @@ export function useWebGroupCall({
                     roomId: ack.roomCode || roomCode,
                   }));
                 } else {
+                  setCallState((prev) => ({ ...prev, status: 'joined' }));
                   if (ack.startedAt) {
                     startedAtRef.current = ack.startedAt;
                     setCallState((prev) => ({
@@ -1325,24 +1326,33 @@ export function useWebGroupCall({
                       durationSec: Math.max(0, Math.floor((Date.now() - ack.startedAt) / 1000)),
                     }));
                   }
-                  if (ack.settings) {
-                    setCallState((prev) => ({ ...prev, hostSettings: ack.settings }));
-                  }
-                  if (ack.hostSocketId) {
-                    const amHost = ack.hostSocketId === socket?.id;
+                  const amHost =
+                    typeof ack.peerInfo?.isHost === 'boolean'
+                      ? ack.peerInfo.isHost
+                      : ack.hostSocketId
+                      ? ack.hostSocketId === socket?.id
+                      : isHost;
+                  if (ack.hostSocketId || ack.peerInfo?.isHost !== undefined) {
                     setCallState((prev) => ({
                       ...prev,
-                      hostSocketId: ack.hostSocketId,
+                      hostSocketId: ack.hostSocketId || prev.hostSocketId,
                       isHost: amHost,
                       localParticipant: { ...prev.localParticipant, isHost: amHost },
                     }));
                   }
-                  if (ack.peerInfo?.isHost !== undefined) {
-                    setCallState((prev) => ({
-                      ...prev,
-                      isHost: ack.peerInfo.isHost,
-                      localParticipant: { ...prev.localParticipant, isHost: ack.peerInfo.isHost },
-                    }));
+                  if (amHost) {
+                    // Sync default Waiting Room = ON to backend when host creates/joins room
+                    const syncedSettings = {
+                      ...stateRef.current.hostSettings,
+                      waitingRoom: Boolean(stateRef.current.hostSettings.requireApprovalToJoin),
+                      requireApprovalToJoin: Boolean(stateRef.current.hostSettings.requireApprovalToJoin),
+                      allowMic: stateRef.current.hostSettings.allowUnmute,
+                      allowVideo: stateRef.current.hostSettings.allowCamera,
+                    };
+                    socket?.emit('update-host-controls', { settings: syncedSettings, roomId: roomCode });
+                    socket?.emit('host:settings-update', { settings: syncedSettings, roomId: roomCode });
+                  } else if (ack.settings) {
+                    onHostSettingsUpdate(ack.settings);
                   }
                   socket.emit('chat:get-history', { roomCode }, (res: any) => {
                     if (Array.isArray(res?.messages)) {
@@ -1350,6 +1360,8 @@ export function useWebGroupCall({
                     }
                   });
                 }
+              } else {
+                setCallState((prev) => ({ ...prev, status: 'joined' }));
               }
             }
           );
