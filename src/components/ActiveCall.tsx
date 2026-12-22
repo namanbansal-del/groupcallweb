@@ -745,9 +745,9 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call, serverUrl = '' }) 
                 aria-label="Caption language"
                 value={captionLang}
                 onChange={(e) => {
-                  setCaptionLang(e.target.value);
-                  toggleCaptions(false);
-                  setTimeout(() => toggleCaptions(true), 120);
+                  const nextLang = e.target.value;
+                  setCaptionLang(nextLang);
+                  toggleCaptions(true, nextLang);
                 }}
                 className="captions-lang-select"
               >

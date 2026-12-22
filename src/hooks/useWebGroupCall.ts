@@ -158,6 +158,9 @@ export function useWebGroupCall({
   const leaveGroupCallRef = useRef<() => void>(() => {});
   const onUserDisconnectedRef = useRef<((payload: any) => void) | null>(null);
   const iceRestartAttemptsRef = useRef<Map<string, number>>(new Map());
+  const startSpeechRecognizerRef = useRef<(lang: string) => void>(() => {});
+  const stopSpeechRecognizerRef = useRef<() => void>(() => {});
+  const remoteWantsCaptionsRef = useRef<boolean>(false);
   const kickedPeerIdsRef = useRef<Set<string>>(new Set());
   const recentlyAdmittedRef = useRef<Set<string>>(new Set());
   const MAX_ICE_RESTART_ATTEMPTS = 3;
@@ -514,6 +517,16 @@ export function useWebGroupCall({
             setUnreadChat((n) => n + 1);
             return;
           }
+          if (data.type === 'caption-sync') {
+            remoteWantsCaptionsRef.current = Boolean(data.enabled);
+            if (data.enabled) {
+              startSpeechRecognizerRef.current(data.lang || captionLang);
+            } else if (!captionsEnabled) {
+              stopSpeechRecognizerRef.current();
+            }
+            return;
+          }
+
           if (data.type === 'caption' && data.text) {
             const entry: CaptionEntry = {
               id: data.id || `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -3636,31 +3649,23 @@ export function useWebGroupCall({
   }, [callState.status, callState.durationSec]);
 
   // ── Live Captions & Transcript (#9, #18) ─────────────────────────
-  const toggleCaptions = useCallback((forceState?: boolean) => {
-    const next = typeof forceState === 'boolean' ? forceState : !captionsEnabled;
-    setCaptionsEnabled(next);
-    if (!next) {
-      try {
-        speechRecRef.current?.stop();
-      } catch {}
-      speechRecRef.current = null;
-      return;
-    }
+  const stopSpeechRecognizer = useCallback(() => {
+    try {
+      speechRecRef.current?.stop();
+    } catch {}
+    speechRecRef.current = null;
+  }, []);
+
+  const startSpeechRecognizer = useCallback((langToUse: string) => {
     const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRec) {
-      setCallState((prev) => ({
-        ...prev,
-        hostNotification: 'Live captions require Chrome or Edge speech recognition support.',
-      }));
-      setCaptionsEnabled(false);
-      return;
-    }
+    if (!SpeechRec) return false;
+    stopSpeechRecognizer();
     try {
       const rec = new SpeechRec();
       rec.continuous = true;
       rec.interimResults = true;
       rec.maxAlternatives = 1;
-      rec.lang = captionLang;
+      rec.lang = langToUse;
       let activeUtteranceId = `cap_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       let lastInterimBroadcast = 0;
 
@@ -3669,7 +3674,6 @@ export function useWebGroupCall({
         const text = last?.[0]?.transcript?.trim();
         if (!text || stateRef.current.isMuted) return;
 
-        // Prevent speaker-bleed: if a remote participant is speaking and local mic is NOT active, skip attributing to local user
         const remoteSpeaking = stateRef.current.participants.some((p) => p.isSpeaking && !p.isMuted);
         if (remoteSpeaking && !stateRef.current.localParticipant.isSpeaking) {
           return;
@@ -3680,7 +3684,7 @@ export function useWebGroupCall({
           id: activeUtteranceId,
           userName: stateRef.current.localParticipant.name,
           text,
-          lang: captionLang,
+          lang: langToUse,
           ts: Date.now(),
         };
 
@@ -3702,7 +3706,7 @@ export function useWebGroupCall({
             userName: entry.userName,
             userId: currentUser.id,
             text,
-            lang: captionLang,
+            lang: langToUse,
             ts: entry.ts,
           });
         }
@@ -3718,8 +3722,35 @@ export function useWebGroupCall({
       };
       rec.start();
       speechRecRef.current = rec;
-    } catch {}
-  }, [captionLang, captionsEnabled, socket]);
+      return true;
+    } catch {
+      return false;
+    }
+  }, [broadcast, currentUser.id, socket, stopSpeechRecognizer]);
+
+  startSpeechRecognizerRef.current = startSpeechRecognizer;
+  stopSpeechRecognizerRef.current = stopSpeechRecognizer;
+
+  const toggleCaptions = useCallback((forceState?: boolean, langOverride?: string) => {
+    const next = typeof forceState === 'boolean' ? forceState : !captionsEnabled;
+    const activeLang = langOverride || captionLang;
+    setCaptionsEnabled(next);
+    broadcast({ type: 'caption-sync', enabled: next, lang: activeLang });
+    if (!next) {
+      if (!remoteWantsCaptionsRef.current) {
+        stopSpeechRecognizer();
+      }
+      return;
+    }
+    const started = startSpeechRecognizer(activeLang);
+    if (!started) {
+      setCallState((prev) => ({
+        ...prev,
+        hostNotification: 'Live captions require Chrome or Edge speech recognition support.',
+      }));
+      setCaptionsEnabled(false);
+    }
+  }, [broadcast, captionLang, captionsEnabled, startSpeechRecognizer, stopSpeechRecognizer]);
 
   // ── Co-Host, Lock, Link Controls, Polls, Q&A, Breakout, Consent ──
   const makeCoHost = useCallback((targetSocketId: string) => {
