@@ -27,7 +27,7 @@ export const ParticipantVideoTile: React.FC<ParticipantVideoTileProps> = ({
     stream.getVideoTracks().some((t) => t.readyState !== 'ended')
   );
 
-  const showVideo = hasLiveVideoTrack && (!isCameraOff || isScreenSharing);
+  const showVideo = hasLiveVideoTrack && !isCameraOff;
 
   useEffect(() => {
     const videoEl = videoRef.current;
@@ -153,7 +153,7 @@ export const ParticipantVideoTile: React.FC<ParticipantVideoTileProps> = ({
   // Video feed is actively visible only when frames are rendering
   const isVideoRendering = showVideo && (isLocal || hasFrames);
 
-  const shouldMirror = isLocal && !isScreenSharing;
+  const shouldMirror = false;
 
   return (
     <div

@@ -11,6 +11,30 @@ interface ChatPanelProps {
   isChatDisabled?: boolean;
 }
 
+const URL_REGEX = /(https?:\/\/[^\s]+|www\.[^\s]+)/gi;
+
+function renderMessageWithLinks(text: string): React.ReactNode {
+  const parts = text.split(URL_REGEX);
+  return parts.map((part, idx) => {
+    if (URL_REGEX.test(part)) {
+      URL_REGEX.lastIndex = 0;
+      const href = part.startsWith('http') ? part : `https://${part}`;
+      return (
+        <a
+          key={idx}
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="chat-link"
+        >
+          {part}
+        </a>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
 export const ChatPanel: React.FC<ChatPanelProps> = ({
   isOpen,
   onClose,
@@ -54,7 +78,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
               <strong>{m.userId === selfId ? 'You' : m.name}</strong>
               <span>{new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
             </div>
-            <div className="chat-text">{m.text}</div>
+            <div className="chat-text">{renderMessageWithLinks(m.text)}</div>
           </div>
         ))}
         <div ref={endRef} />
@@ -64,7 +88,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
           className="form-input"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder={isChatDisabled ? "Chat is disabled by the meeting host" : "Send a message"}
+          placeholder={isChatDisabled ? 'Chat is disabled by the meeting host' : 'Send a message'}
           maxLength={500}
           disabled={isChatDisabled}
         />

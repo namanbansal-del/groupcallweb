@@ -25,6 +25,7 @@ export interface HostSettings {
   allowMic?: boolean;
   allowCamera: boolean;
   allowVideo?: boolean;
+  allowRecording?: boolean;
   requireApprovalToJoin: boolean;
   waitingRoom?: boolean;
 }

@@ -183,7 +183,7 @@ export const PresentationStage: React.FC<PresentationStageProps> = ({
               autoPlay
               playsInline
               muted
-              className={`pip-camera-video ${isLocalPresenter ? 'video-mirrored' : ''}`}
+              className="pip-camera-video"
             />
           ) : (
             <div className="pip-avatar-fallback">

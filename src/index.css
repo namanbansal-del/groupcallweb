@@ -5090,3 +5090,306 @@ body,
 .btn-drawer-admit:hover {
   background: #1D4ED8;
 }
+
+/* ── Auth Modal Enhancements (BUG-03, BUG-05) ───────────────────────────── */
+.auth-phone-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.auth-country-select {
+  height: 44px;
+  padding: 0 10px;
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  background: #F8FAFC;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.auth-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.auth-forgot-link,
+.auth-back-link {
+  background: none;
+  border: none;
+  color: #2563EB;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.auth-forgot-link:hover,
+.auth-back-link:hover {
+  text-decoration: underline;
+}
+
+.auth-eye-btn {
+  background: none;
+  border: none;
+  color: #64748B;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  padding: 4px;
+}
+
+.auth-password-hint {
+  display: block;
+  margin-top: 5px;
+  font-size: 11px;
+  color: #64748B;
+}
+
+/* ── Lobby Device Selectors, Mic Meter & Guest Join (BUG-02, BUG-08) ────── */
+.lobby-devices-bar {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 14px;
+  padding: 12px;
+}
+
+.lobby-device-select-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 10px;
+  padding: 6px 10px;
+}
+
+.lobby-device-select {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 500;
+  color: #1E293B;
+  outline: none;
+  cursor: pointer;
+}
+
+.lobby-test-speaker-btn {
+  background: #EFF6FF;
+  color: #2563EB;
+  border: 1px solid #BFDBFE;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 8px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.lobby-mic-meter-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 4px;
+}
+
+.lobby-mic-meter-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748B;
+  white-space: nowrap;
+}
+
+.lobby-mic-meter-track {
+  flex: 1;
+  height: 6px;
+  background: #E2E8F0;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.lobby-mic-meter-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #10B981, #3B82F6);
+  border-radius: 999px;
+  transition: width 0.08s linear;
+}
+
+.lobby-signin-link-btn,
+.lobby-secondary-auth-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: #F1F5F9;
+  color: #1E293B;
+  border: 1px solid #CBD5E1;
+  border-radius: 10px;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.lobby-secondary-auth-btn {
+  width: 100%;
+  margin-top: 8px;
+  padding: 10px 14px;
+}
+
+.lobby-signin-link-btn:hover,
+.lobby-secondary-auth-btn:hover {
+  background: #E2E8F0;
+}
+
+.host-creator-badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #EFF6FF;
+  border: 1px solid #BFDBFE;
+  color: #1E40AF;
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+
+/* ── Chat Panel Layout Shrink & Clickable Links (BUG-17) ────────────────── */
+@media (min-width: 769px) {
+  .call-stage-area.panel-open {
+    width: calc(100% - 360px);
+    transition: width 0.2s ease;
+  }
+}
+
+.chat-link {
+  color: #60A5FA;
+  text-decoration: underline;
+  word-break: break-all;
+}
+
+/* ── Network Offline Banner & Removed Notice (BUG-12, BUG-24) ───────────── */
+.offline-reconnect-banner {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 120;
+  background: #DC2626;
+  color: #FFFFFF;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 8px 18px;
+  border-radius: 999px;
+  box-shadow: 0 8px 24px rgba(220, 38, 38, 0.35);
+}
+
+.removed-notice-banner {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 150;
+  background: #1E293B;
+  color: #FFFFFF;
+  border: 1px solid #EF4444;
+  border-radius: 12px;
+  padding: 10px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.25);
+}
+
+.removed-notice-banner button {
+  background: none;
+  border: none;
+  color: #CBD5E1;
+  font-size: 18px;
+  cursor: pointer;
+  line-height: 1;
+}
+
+/* ── In-App Confirm Dialog inside ParticipantsDrawer (BUG-18) ───────────── */
+.drawer-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  background: rgba(15, 23, 42, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.drawer-confirm-card {
+  background: #FFFFFF;
+  color: #0F172A;
+  border-radius: 16px;
+  padding: 22px;
+  max-width: 360px;
+  width: 100%;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
+}
+
+.drawer-confirm-title {
+  font-size: 17px;
+  font-weight: 800;
+  margin-bottom: 8px;
+}
+
+.drawer-confirm-desc {
+  font-size: 13px;
+  color: #475569;
+  line-height: 1.5;
+  margin-bottom: 18px;
+}
+
+.drawer-confirm-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+.drawer-confirm-cancel {
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid #CBD5E1;
+  background: #F8FAFC;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.drawer-confirm-submit {
+  padding: 8px 16px;
+  border-radius: 8px;
+  border: none;
+  background: #2563EB;
+  color: #FFFFFF;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.drawer-confirm-submit.is-danger {
+  background: #EF4444;
+}

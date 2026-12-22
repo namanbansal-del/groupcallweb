@@ -52,10 +52,11 @@ const rooms = new Map(); // roomCode -> Map<socketId, { socketId, userId, userNa
 const socketMeta = new Map(); // socketId -> { roomCode, userId, userName }
 const roomMeta = new Map(); // roomCode -> { hostSocketId, requireApprovalToJoin, pendingKnocks: Map<socketId, { socketId, userId, userName, payload }> }
 
-// In-Memory User Auth Store
+// In-Memory User Auth Store & OTP Store
 const usersByPhone = new Map(); // phone -> { id, name, phone, password, createdAt }
 const usersById = new Map(); // id -> user
 const tokensMap = new Map(); // token -> user
+const otpStore = new Map(); // phone -> { code, expiresAt }
 
 function generateToken(user) {
   const payload = {
@@ -128,30 +129,97 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
 
   // ── AUTH ENDPOINTS ─────────────────────────────────────────────
-  // POST /api/calling/signup
-  if (req.method === 'POST' && url.pathname === '/api/calling/signup') {
+  // POST /api/calling/send-otp
+  if (req.method === 'POST' && url.pathname === '/api/calling/send-otp') {
     const data = await parseRequestBody(req);
-    const { name, phone, password } = data;
-    if (!phone) {
+    const cleanPhone = String(data.phone || '').trim();
+    if (!cleanPhone || cleanPhone.replace(/\D/g, '').length < 7) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'Phone number or email is required' }));
+      res.end(JSON.stringify({ error: 'Valid phone number with country code is required' }));
       return;
     }
-    const cleanPhone = String(phone).trim();
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    otpStore.set(cleanPhone, { code, expiresAt: Date.now() + 10 * 60 * 1000 });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ success: true, message: 'OTP sent', devOtp: code }));
+    return;
+  }
+
+  // POST /api/calling/reset-password
+  if (req.method === 'POST' && url.pathname === '/api/calling/reset-password') {
+    const data = await parseRequestBody(req);
+    const cleanPhone = String(data.phone || '').trim();
+    const otp = String(data.otp || '').trim();
+    const newPassword = String(data.newPassword || '');
+    const record = otpStore.get(cleanPhone);
+    if (!record || record.expiresAt < Date.now() || record.code !== otp) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Invalid or expired OTP code' }));
+      return;
+    }
+    if (newPassword.length < 8 || !/[A-Za-z]/.test(newPassword) || !/\d/.test(newPassword)) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Password must be at least 8 characters with letters and numbers' }));
+      return;
+    }
     let user = usersByPhone.get(cleanPhone);
     if (!user) {
       user = {
         id: `user_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        name: (name || cleanPhone).trim(),
+        name: `User ${cleanPhone.slice(-4)}`,
         phone: cleanPhone,
-        password: password || '',
+        password: newPassword,
         createdAt: new Date().toISOString(),
       };
       usersByPhone.set(cleanPhone, user);
       usersById.set(user.id, user);
     } else {
-      if (name) user.name = name.trim();
-      if (password) user.password = password;
+      user.password = newPassword;
+    }
+    otpStore.delete(cleanPhone);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ success: true, message: 'Password reset successful' }));
+    return;
+  }
+
+  // POST /api/calling/signup
+  if (req.method === 'POST' && url.pathname === '/api/calling/signup') {
+    const data = await parseRequestBody(req);
+    const { name, phone, password, otp } = data;
+    if (!phone) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Phone number is required' }));
+      return;
+    }
+    const cleanPhone = String(phone).trim();
+    if (otp !== undefined) {
+      const record = otpStore.get(cleanPhone);
+      if (!record || record.expiresAt < Date.now() || record.code !== String(otp).trim()) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Invalid or expired OTP verification code' }));
+        return;
+      }
+      otpStore.delete(cleanPhone);
+    }
+    if (!password || password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Password must be at least 8 characters with letters and numbers' }));
+      return;
+    }
+    let user = usersByPhone.get(cleanPhone);
+    if (!user) {
+      user = {
+        id: `user_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: (name || cleanPhone).trim().slice(0, 40),
+        phone: cleanPhone,
+        password,
+        createdAt: new Date().toISOString(),
+      };
+      usersByPhone.set(cleanPhone, user);
+      usersById.set(user.id, user);
+    } else {
+      if (name) user.name = name.trim().slice(0, 40);
+      user.password = password;
     }
     const token = generateToken(user);
     res.writeHead(201, { 'Content-Type': 'application/json' });
@@ -168,19 +236,24 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'POST' && url.pathname === '/api/calling/login') {
     const data = await parseRequestBody(req);
     const { phone, password } = data;
-    if (!phone) {
+    if (!phone || !password) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'Phone number or email is required' }));
+      res.end(JSON.stringify({ error: 'Phone number and password are required' }));
       return;
     }
     const cleanPhone = String(phone).trim();
     let user = usersByPhone.get(cleanPhone);
+    if (user && user.password && user.password !== password) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Incorrect password' }));
+      return;
+    }
     if (!user) {
       user = {
         id: `user_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         name: `User ${cleanPhone.slice(-4)}`,
         phone: cleanPhone,
-        password: password || '',
+        password,
         createdAt: new Date().toISOString(),
       };
       usersByPhone.set(cleanPhone, user);
@@ -294,34 +367,92 @@ function registerSocketHandlers(namespace) {
     // ── 1. JOIN ROOM ───────────────────────────────────────────────
     const handleJoin = (payload = {}, ackCallback) => {
       const roomCode = (payload.roomCode || payload.roomId || STATIC_ROOM_CODE).trim().toUpperCase();
-      const userName = payload.userName || payload.name || payload.user?.name || socket.user?.name || `User_${socket.id.slice(0, 4)}`;
+      const userName = (payload.userName || payload.name || payload.user?.name || socket.user?.name || `User_${socket.id.slice(0, 4)}`).slice(0, 40);
       const userId = payload.userId || payload.user?.id || socket.user?.id || `user_${socket.id.slice(0, 6)}`;
-      const isHost = Boolean(payload.isHost);
+      const hostSecret = typeof payload.hostSecret === 'string' && payload.hostSecret.trim() ? payload.hostSecret.trim() : null;
       const isAdmitted = Boolean(payload.isAdmitted);
 
-      // Track room host metadata & approval settings
+      // Track room host metadata & approval settings (per-meeting secret, BUG-21 / BUG-15 / BUG-13)
       let meta = roomMeta.get(roomCode);
-      const isRoomEmpty = !rooms.has(roomCode) || rooms.get(roomCode).size === 0;
       if (!meta) {
         meta = {
-          hostSocketId: socket.id, // First user joining is automatically Host
-          requireApprovalToJoin: isHost, // by default enable approval if started by a host
+          hostSocketId: hostSecret ? socket.id : null,
+          hostSecret: hostSecret || null,
+          requireApprovalToJoin: true, // Waiting Room ON by default matching HostControlsModal
+          allowRecording: false,
+          settings: {
+            allowScreenShare: true,
+            allowChat: true,
+            allowMic: true,
+            allowUnmute: true,
+            allowVideo: true,
+            allowCamera: true,
+            allowRecording: false,
+            waitingRoom: true,
+            requireApprovalToJoin: true,
+          },
           pendingKnocks: new Map(),
-          startedAt: Date.now(), // Synced meeting room start time
+          kickedUsers: new Set(),
+          activeRecorders: new Map(),
+          startedAt: Date.now(),
         };
         roomMeta.set(roomCode, meta);
       } else {
         if (!meta.startedAt) meta.startedAt = Date.now();
-        if (isRoomEmpty) {
-          meta.hostSocketId = socket.id;
-          meta.startedAt = Date.now();
-        } else if (isHost && !meta.hostSocketId) {
-          meta.hostSocketId = socket.id;
+        if (!meta.kickedUsers) meta.kickedUsers = new Set();
+        if (!meta.activeRecorders) meta.activeRecorders = new Map();
+        if (!meta.settings) {
+          meta.settings = {
+            allowScreenShare: true,
+            allowChat: true,
+            allowMic: true,
+            allowUnmute: true,
+            allowVideo: true,
+            allowCamera: true,
+            allowRecording: false,
+            waitingRoom: meta.requireApprovalToJoin ?? true,
+            requireApprovalToJoin: meta.requireApprovalToJoin ?? true,
+          };
+        }
+        // Only grant host if caller possesses the per-meeting secret
+        if (hostSecret) {
+          if (!meta.hostSecret) {
+            meta.hostSecret = hostSecret;
+            meta.hostSocketId = socket.id;
+          } else if (meta.hostSecret === hostSecret) {
+            meta.hostSocketId = socket.id;
+          }
         }
       }
 
+      const isVerifiedHost = Boolean(
+        meta.hostSocketId === socket.id ||
+        (hostSecret && meta.hostSecret && hostSecret === meta.hostSecret)
+      );
+
+      // If user was kicked by host and not re-admitted, require host approval (knock) or deny
+      if (meta.kickedUsers.has(userId) && !isAdmitted && !isVerifiedHost) {
+        const hostSocket = meta.hostSocketId
+          ? (io.of('/').sockets.get(meta.hostSocketId) || io.of('/call').sockets.get(meta.hostSocketId))
+          : null;
+        if (hostSocket && hostSocket.connected) {
+          meta.pendingKnocks.set(socket.id, { socketId: socket.id, userId, userName, payload });
+          hostSocket.emit('room:knock-request', { socketId: socket.id, userId, userName, roomCode });
+          socket.emit('room:waiting-approval', { roomCode });
+          if (typeof ackCallback === 'function') {
+            ackCallback({ ok: true, status: 'waiting_approval', roomCode });
+          }
+          return;
+        }
+        socket.emit('room:denied', { roomCode });
+        if (typeof ackCallback === 'function') {
+          ackCallback({ ok: false, status: 'denied', roomCode });
+        }
+        return;
+      }
+
       // Check if room requires host approval and user is not yet admitted
-      if (meta.hostSocketId && meta.requireApprovalToJoin && !isHost && meta.hostSocketId !== socket.id && !isAdmitted) {
+      if (meta.hostSocketId && meta.requireApprovalToJoin && !isVerifiedHost && meta.hostSocketId !== socket.id && !isAdmitted) {
         const hostSocket = io.of('/').sockets.get(meta.hostSocketId) || io.of('/call').sockets.get(meta.hostSocketId);
         if (hostSocket && hostSocket.connected) {
           console.log(`[Waiting Room] ${userName} (${socket.id}) knocking to join '${roomCode}'`);
@@ -416,12 +547,16 @@ function registerSocketHandlers(namespace) {
         users: existingUsers,
         startedAt: meta.startedAt,
         hostSocketId: meta.hostSocketId,
+        settings: meta.settings,
+        activeRecorders: Array.from(meta.activeRecorders?.values() || []),
+        myInfo: { isHost: meta.hostSocketId === socket.id },
       });
       // B. Backward-compatible event to joiner
       socket.emit('room:peers', {
         peers: legacyPeers,
         startedAt: meta.startedAt,
         hostSocketId: meta.hostSocketId,
+        settings: meta.settings,
       });
 
       // C. Broadcast to existing users in room
@@ -450,6 +585,7 @@ function registerSocketHandlers(namespace) {
           totalUsers: room.size,
           startedAt: meta.startedAt,
           hostSocketId: meta.hostSocketId,
+          settings: meta.settings,
           peerInfo: { isHost: meta.hostSocketId === socket.id },
         });
       }
@@ -628,31 +764,39 @@ function registerSocketHandlers(namespace) {
     // Host can mute a specific participant
     socket.on('host:mute-user', (payload) => {
       const { targetId, roomId } = payload || {};
-      const roomCode = roomId || (socketMeta.get(socket.id)?.roomCode);
+      const roomCode = (roomId || (socketMeta.get(socket.id)?.roomCode) || '').toUpperCase();
       if (!roomCode || !targetId) return;
+      const meta = roomMeta.get(roomCode);
+      if (meta?.hostSocketId && meta.hostSocketId !== socket.id) return;
       const room = rooms.get(roomCode);
       if (!room) return;
       let matchedSid = targetId;
+      let matchedUserId = targetId;
       for (const [sid, p] of room.entries()) {
         if (sid === targetId || p.userId === targetId || p.socketId === targetId) {
           p.isMuted = true;
           matchedSid = sid;
+          matchedUserId = p.userId || targetId;
           break;
         }
       }
       const muteData = {
         socketId: matchedSid,
-        targetId,
-        userId: targetId,
+        targetId: matchedSid,
+        userId: matchedUserId,
         id: matchedSid,
         enabled: false,
         isMuted: true,
       };
+      const targetSocket = io.of('/').sockets.get(matchedSid) || io.of('/call').sockets.get(matchedSid);
+      if (targetSocket) {
+        targetSocket.emit('host:mute-user', muteData);
+      }
       namespace.to(roomCode).emit('host:mute-user', muteData);
       namespace.to(roomCode).emit('peer:toggle-audio', muteData);
       namespace.to(roomCode).emit('toggle-audio', muteData);
       namespace.to(roomCode).emit('peer:media-toggle', {
-        userId: targetId,
+        userId: matchedUserId,
         socketId: matchedSid,
         isMuted: true,
         isCameraOff: false,
@@ -662,7 +806,7 @@ function registerSocketHandlers(namespace) {
       io.of('/').to(roomCode).emit('peer:toggle-audio', muteData);
       io.of('/').to(roomCode).emit('toggle-audio', muteData);
       io.of('/').to(roomCode).emit('peer:media-toggle', {
-        userId: targetId,
+        userId: matchedUserId,
         socketId: matchedSid,
         isMuted: true,
         isCameraOff: false,
@@ -672,12 +816,12 @@ function registerSocketHandlers(namespace) {
       io.of('/call').to(roomCode).emit('peer:toggle-audio', muteData);
       io.of('/call').to(roomCode).emit('toggle-audio', muteData);
       io.of('/call').to(roomCode).emit('peer:media-toggle', {
-        userId: targetId,
+        userId: matchedUserId,
         socketId: matchedSid,
         isMuted: true,
         isCameraOff: false,
       });
-      console.log(`[Host Control] Host ${socket.id} muted participant ${targetId} in '${roomCode}'`);
+      console.log(`[Host Control] Host ${socket.id} muted participant ${matchedSid} in '${roomCode}'`);
     });
 
     // Host can mute everyone (Supports both 'mute-all' and 'host:mute-all')
@@ -763,34 +907,53 @@ function registerSocketHandlers(namespace) {
     // Host can remove a participant
     socket.on('host:remove-user', (payload) => {
       const { targetId, roomId } = payload || {};
-      const roomCode = roomId || (socketMeta.get(socket.id)?.roomCode);
+      const roomCode = (roomId || (socketMeta.get(socket.id)?.roomCode) || '').toUpperCase();
       if (!roomCode || !targetId) return;
+      const meta = roomMeta.get(roomCode);
+      if (meta?.hostSocketId && meta.hostSocketId !== socket.id) return;
       const room = rooms.get(roomCode);
       if (!room) return;
       let targetSid = null;
+      let targetUserId = targetId;
       for (const [sid, p] of room.entries()) {
         if (sid === targetId || p.userId === targetId || p.socketId === targetId) {
           targetSid = sid;
+          targetUserId = p.userId || targetId;
           break;
         }
       }
       if (targetSid) {
         room.delete(targetSid);
+        socketMeta.delete(targetSid);
+        if (meta) {
+          if (!meta.kickedUsers) meta.kickedUsers = new Set();
+          meta.kickedUsers.add(targetUserId);
+          meta.kickedUsers.add(targetSid);
+        }
         const targetSocket = io.of('/').sockets.get(targetSid) || io.of('/call').sockets.get(targetSid);
         if (targetSocket) {
-          targetSocket.emit('host-remove');
+          targetSocket.emit('host-remove', { roomCode });
+          targetSocket.leave(roomCode);
         }
-        socket.to(roomCode).emit('peer:left', { userId: targetId, socketId: targetId });
-        socket.to(roomCode).emit('user-left', { userId: targetId, socketId: targetId });
-        socket.to(roomCode).emit('user-disconnected', {
-          socketId: targetId,
+        const dcEvent = {
+          socketId: targetSid,
+          userId: targetUserId,
           userName: '',
           remainingCount: room.size,
-        });
-        socket.to(roomCode).emit('participant-left', { socketId: targetId, userId: targetId });
+        };
+        namespace.to(roomCode).emit('peer:left', dcEvent);
+        io.of('/').to(roomCode).emit('peer:left', dcEvent);
+        io.of('/call').to(roomCode).emit('peer:left', dcEvent);
+        io.of('/').to(roomCode).emit('user-left', dcEvent);
+        io.of('/call').to(roomCode).emit('user-left', dcEvent);
+        io.of('/').to(roomCode).emit('user-disconnected', dcEvent);
+        io.of('/call').to(roomCode).emit('user-disconnected', dcEvent);
+        io.of('/').to(roomCode).emit('participant-left', dcEvent);
+        io.of('/call').to(roomCode).emit('participant-left', dcEvent);
         if (room.size === 0) {
           rooms.delete(roomCode);
         }
+        console.log(`[Host Control] Host ${socket.id} removed ${targetSid} (${targetUserId}) from '${roomCode}'`);
       }
     });
 
@@ -800,6 +963,7 @@ function registerSocketHandlers(namespace) {
       const roomCode = (roomId || (socketMeta.get(socket.id)?.roomCode) || '').toUpperCase();
       if (!roomCode) return;
       const meta = roomMeta.get(roomCode);
+      if (meta?.hostSocketId && meta.hostSocketId !== socket.id) return;
       const rawSettings = settings || payload || {};
 
       const allowMic = typeof rawSettings.allowMic === 'boolean'
@@ -814,9 +978,12 @@ function registerSocketHandlers(namespace) {
       const allowChat = typeof rawSettings.allowChat === 'boolean'
         ? rawSettings.allowChat
         : true;
+      const allowRecording = typeof rawSettings.allowRecording === 'boolean'
+        ? rawSettings.allowRecording
+        : false;
       const waitingRoom = typeof rawSettings.waitingRoom === 'boolean'
         ? rawSettings.waitingRoom
-        : (typeof rawSettings.requireApprovalToJoin === 'boolean' ? rawSettings.requireApprovalToJoin : false);
+        : (typeof rawSettings.requireApprovalToJoin === 'boolean' ? rawSettings.requireApprovalToJoin : true);
 
       const normalizedSettings = {
         allowScreenShare,
@@ -825,12 +992,15 @@ function registerSocketHandlers(namespace) {
         allowUnmute: allowMic,
         allowVideo,
         allowCamera: allowVideo,
+        allowRecording,
         waitingRoom,
         requireApprovalToJoin: waitingRoom,
       };
 
       if (meta) {
         meta.requireApprovalToJoin = waitingRoom;
+        meta.allowRecording = allowRecording;
+        meta.settings = normalizedSettings;
       }
 
       // Broadcast across all namespaces and event aliases
@@ -852,6 +1022,57 @@ function registerSocketHandlers(namespace) {
     socket.on('host:settings-update', handleUpdateHostControls);
     socket.on('peer:host-settings', handleUpdateHostControls);
 
+    // ── Recording Status Broadcast (BUG-19) ────────────────────────
+    socket.on('recording:start', (payload = {}, ack) => {
+      const sMeta = socketMeta.get(socket.id);
+      const roomCode = (payload.roomId || sMeta?.roomCode || '').toUpperCase();
+      if (!roomCode) return;
+      const meta = roomMeta.get(roomCode);
+      const isHost = meta?.hostSocketId === socket.id;
+      const allowed = isHost || Boolean(meta?.allowRecording || meta?.settings?.allowRecording);
+      if (!allowed) {
+        if (typeof ack === 'function') ack({ ok: false, error: 'Recording is only allowed when permitted by the host.' });
+        return;
+      }
+      if (meta) {
+        if (!meta.activeRecorders) meta.activeRecorders = new Map();
+        meta.activeRecorders.set(socket.id, {
+          socketId: socket.id,
+          userName: sMeta?.userName || 'Participant',
+          recordingType: payload.recordingType || 'audio',
+        });
+      }
+      const recPayload = {
+        isRecording: true,
+        recorderSocketId: socket.id,
+        recorderName: sMeta?.userName || 'Participant',
+        recordingType: payload.recordingType || 'audio',
+        activeRecorders: Array.from(meta?.activeRecorders?.values() || []),
+      };
+      io.of('/').to(roomCode).emit('recording-status', recPayload);
+      io.of('/call').to(roomCode).emit('recording-status', recPayload);
+      if (typeof ack === 'function') ack({ ok: true });
+    });
+
+    socket.on('recording:stop', (payload = {}) => {
+      const sMeta = socketMeta.get(socket.id);
+      const roomCode = (payload.roomId || sMeta?.roomCode || '').toUpperCase();
+      if (!roomCode) return;
+      const meta = roomMeta.get(roomCode);
+      if (meta?.activeRecorders) {
+        meta.activeRecorders.delete(socket.id);
+      }
+      const activeList = Array.from(meta?.activeRecorders?.values() || []);
+      const recPayload = {
+        isRecording: activeList.length > 0,
+        recorderSocketId: socket.id,
+        recorderName: sMeta?.userName || 'Participant',
+        activeRecorders: activeList,
+      };
+      io.of('/').to(roomCode).emit('recording-status', recPayload);
+      io.of('/call').to(roomCode).emit('recording-status', recPayload);
+    });
+
     // Host admits a participant waiting in waiting room
     socket.on('host:admit-entry', (payload = {}) => {
       const { targetId, roomId } = payload;
@@ -860,8 +1081,11 @@ function registerSocketHandlers(namespace) {
 
       const meta = roomMeta.get(roomCode);
       if (meta && meta.pendingKnocks?.has(targetId)) {
+        const knock = meta.pendingKnocks.get(targetId);
+        if (knock?.userId && meta.kickedUsers) meta.kickedUsers.delete(knock.userId);
         meta.pendingKnocks.delete(targetId);
       }
+      if (meta?.kickedUsers) meta.kickedUsers.delete(targetId);
 
       const targetSocket = io.of('/').sockets.get(targetId) || io.of('/call').sockets.get(targetId);
       if (targetSocket) {

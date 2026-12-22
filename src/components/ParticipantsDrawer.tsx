@@ -38,6 +38,11 @@ export const ParticipantsDrawer: React.FC<ParticipantsDrawerProps> = ({
   onMakeHost,
 }) => {
   const [search, setSearch] = useState('');
+  const [confirmAction, setConfirmAction] = useState<{
+    type: 'make-host' | 'remove';
+    targetId: string;
+    name: string;
+  } | null>(null);
 
   const allUsers = useMemo(() => {
     const localId = localParticipant.id;
@@ -259,11 +264,13 @@ export const ParticipantsDrawer: React.FC<ParticipantsDrawerProps> = ({
                           <button
                             type="button"
                             className="btn-host-action btn-host-make-host"
-                            onClick={() => {
-                              if (window.confirm(`Transfer meeting host role to ${p.name}?`)) {
-                                onMakeHost(p.socketId || p.id);
-                              }
-                            }}
+                            onClick={() =>
+                              setConfirmAction({
+                                type: 'make-host',
+                                targetId: p.socketId || p.id,
+                                name: p.name,
+                              })
+                            }
                             title={`Make ${p.name} Host`}
                           >
                             <Crown size={13} color="#F59E0B" />
@@ -293,11 +300,13 @@ export const ParticipantsDrawer: React.FC<ParticipantsDrawerProps> = ({
                           <button
                             type="button"
                             className="btn-host-action btn-host-remove"
-                            onClick={() => {
-                              if (window.confirm(`Remove ${p.name} from the call?`)) {
-                                onRemoveParticipant(p.id);
-                              }
-                            }}
+                            onClick={() =>
+                              setConfirmAction({
+                                type: 'remove',
+                                targetId: p.id,
+                                name: p.name,
+                              })
+                            }
                             title={`Remove ${p.name} from meeting`}
                           >
                             <UserMinus size={13} />
@@ -311,6 +320,45 @@ export const ParticipantsDrawer: React.FC<ParticipantsDrawerProps> = ({
             })
           )}
         </div>
+
+        {/* In-App Confirmation Dialog (replaces window.confirm, BUG-18) */}
+        {confirmAction && (
+          <div className="drawer-confirm-backdrop" onClick={() => setConfirmAction(null)}>
+            <div className="drawer-confirm-card" onClick={(e) => e.stopPropagation()}>
+              <h3 className="drawer-confirm-title">
+                {confirmAction.type === 'make-host' ? 'Transfer Host Role?' : 'Remove Participant?'}
+              </h3>
+              <p className="drawer-confirm-desc">
+                {confirmAction.type === 'make-host'
+                  ? `Are you sure you want to make ${confirmAction.name} the meeting host? You will become a regular participant.`
+                  : `Are you sure you want to remove ${confirmAction.name} from the meeting?`}
+              </p>
+              <div className="drawer-confirm-actions">
+                <button
+                  type="button"
+                  className="drawer-confirm-cancel"
+                  onClick={() => setConfirmAction(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className={`drawer-confirm-submit ${confirmAction.type === 'remove' ? 'is-danger' : ''}`}
+                  onClick={() => {
+                    if (confirmAction.type === 'make-host' && onMakeHost) {
+                      onMakeHost(confirmAction.targetId);
+                    } else if (confirmAction.type === 'remove' && onRemoveParticipant) {
+                      onRemoveParticipant(confirmAction.targetId);
+                    }
+                    setConfirmAction(null);
+                  }}
+                >
+                  {confirmAction.type === 'make-host' ? 'Make Host' : 'Remove'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </aside>
     </div>
   );

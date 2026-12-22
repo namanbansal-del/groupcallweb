@@ -253,7 +253,7 @@ export function useCallRecording() {
           a.style.display = 'none';
           a.href = url;
           const dateStr = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-          const ext = effectiveMime.includes('mp4') ? 'm4a' : effectiveMime.includes('ogg') ? 'ogg' : 'mp3';
+          const ext = effectiveMime.includes('mp4') ? 'm4a' : effectiveMime.includes('ogg') ? 'ogg' : 'webm';
           a.download = `Meeting-Audio-${roomId || 'Room'}-${dateStr}.${ext}`;
           document.body.appendChild(a);
           a.click();

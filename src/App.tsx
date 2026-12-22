@@ -45,7 +45,7 @@ export function App() {
     } catch {}
     return {
       id: savedId || `usr_${Math.random().toString(36).substring(2, 9)}`,
-      name: savedName || 'Alex Johnson',
+      name: savedName || '',
     };
   });
 
@@ -113,9 +113,10 @@ export function App() {
     cameraEnabled: boolean = true,
     micEnabled: boolean = true,
     existingStream?: MediaStream | null,
-    isHost?: boolean
+    isHost?: boolean,
+    hostSecret?: string
   ) => {
-    const finalName = name.trim() || currentUser.name;
+    const finalName = name.trim() || currentUser.name || 'Guest';
     setCurrentUser((prev) => ({ ...prev, name: finalName }));
     try {
       localStorage.setItem('groupcall_user_name', finalName);
@@ -127,11 +128,13 @@ export function App() {
       cameraEnabled,
       micEnabled,
       existingStream,
-      isHost
+      isHost,
+      hostSecret
     );
   };
 
   const defaultRoomId =
+    call.callState.roomId ||
     new URLSearchParams(window.location.search).get('room')?.toUpperCase() ||
     undefined;
 
@@ -143,6 +146,14 @@ export function App() {
 
   return (
     <div className={`app-root ${!isInCall && !isWaitingApproval ? 'in-lobby' : ''}`}>
+      {call.removedNotice && !isInCall && (
+        <div className="removed-notice-banner" role="alert">
+          <span>{call.removedNotice}</span>
+          <button type="button" onClick={call.clearRemovedNotice} aria-label="Dismiss">
+            ×
+          </button>
+        </div>
+      )}
       {isInCall ? (
         <ActiveCall call={call} />
       ) : isWaitingApproval ? (

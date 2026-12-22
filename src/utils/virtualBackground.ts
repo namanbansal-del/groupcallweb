@@ -50,6 +50,8 @@ export class VirtualBackgroundProcessor {
   private isProcessing = false;
   private isInferring = false;
   private lastInferTime = 0;
+  private workerTimer: Worker | null = null;
+  private workerBlobUrl: string | null = null;
 
   constructor() {
     this.canvas = document.createElement('canvas');
@@ -204,6 +206,7 @@ export class VirtualBackgroundProcessor {
 
     if (!this.isProcessing) {
       this.isProcessing = true;
+      this.startBackgroundTicker();
       this.processLoop();
     }
     if (!this.outputStream) {
@@ -234,9 +237,54 @@ export class VirtualBackgroundProcessor {
     ctx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
   }
 
+  /**
+   * Web Worker 33ms ticker ensures background blur/compositing stays ~30 FPS
+   * even when the browser window is behind another window (where rAF throttles to 1 FPS).
+   */
+  private startBackgroundTicker(): void {
+    if (this.workerTimer) return;
+    try {
+      const code = `let id = setInterval(() => postMessage(1), 33); self.onmessage = () => { clearInterval(id); };`;
+      const blob = new Blob([code], { type: 'application/javascript' });
+      this.workerBlobUrl = URL.createObjectURL(blob);
+      this.workerTimer = new Worker(this.workerBlobUrl);
+      this.workerTimer.onmessage = () => {
+        if (this.isProcessing && document.hidden) {
+          this.renderFrame();
+        } else if (this.isProcessing && performance.now() - this.lastRenderTime > 45) {
+          // Window occluded behind another app (document.hidden may be false while rAF is throttled)
+          this.renderFrame();
+        }
+      };
+    } catch {}
+  }
+
+  private stopBackgroundTicker(): void {
+    if (this.workerTimer) {
+      try {
+        this.workerTimer.postMessage('stop');
+        this.workerTimer.terminate();
+      } catch {}
+      this.workerTimer = null;
+    }
+    if (this.workerBlobUrl) {
+      URL.revokeObjectURL(this.workerBlobUrl);
+      this.workerBlobUrl = null;
+    }
+  }
+
+  private lastRenderTime = 0;
+
   private processLoop = () => {
     if (!this.isProcessing || !this.videoEl) return;
+    this.renderFrame();
+    this.animId = requestAnimationFrame(this.processLoop);
+  };
+
+  private renderFrame(): void {
+    if (!this.isProcessing || !this.videoEl) return;
     if (this.currentMode === 'none') return;
+    this.lastRenderTime = performance.now();
 
     const video = this.videoEl;
     const ctx = this.ctx;
@@ -297,14 +345,13 @@ export class VirtualBackgroundProcessor {
         }
       }
     }
-
-    this.animId = requestAnimationFrame(this.processLoop);
-  };
+  }
 
   public stop(): void {
     this.isProcessing = false;
     this.isInferring = false;
     this.hasValidMask = false;
+    this.stopBackgroundTicker();
     if (this.animId) {
       cancelAnimationFrame(this.animId);
       this.animId = null;

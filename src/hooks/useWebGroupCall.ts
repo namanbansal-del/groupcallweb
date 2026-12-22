@@ -76,6 +76,13 @@ export function useWebGroupCall({
   const [chat, setChat] = useState<ChatMessage[]>([]);
   const [unreadChat, setUnreadChat] = useState(0);
   const [reactions, setReactions] = useState<{ id: string; emoji: string; name: string }[]>([]);
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
+  const [remoteRecorders, setRemoteRecorders] = useState<
+    { socketId: string; userName: string; recordingType?: string }[]
+  >([]);
+  const [removedNotice, setRemovedNotice] = useState<string | null>(null);
 
   const pushReaction = useCallback((emoji: string, name: string) => {
     const id = `${Date.now()}-${Math.random()}`;
@@ -102,6 +109,8 @@ export function useWebGroupCall({
   const processedCandidatesRef = useRef<Set<string>>(new Set());
   const timerRef = useRef<number | null>(null);
   const startedAtRef = useRef<number | null>(null);
+  const hostSecretRef = useRef<string | undefined>(undefined);
+  const hasConnectedOnceRef = useRef<boolean>(false);
   const stateRef = useRef(callState);
   stateRef.current = callState;
   const toggleScreenShareRef = useRef<() => void>(() => {});
@@ -115,13 +124,11 @@ export function useWebGroupCall({
     const list = pendingCandidatesRef.current.get(peerId) || [];
     list.push(candidate);
     pendingCandidatesRef.current.set(peerId, list);
-    console.log(`[Web Mesh] Queued candidate for peer ${peerId} (count: ${list.length})`);
   }, []);
 
   const drainPendingCandidates = useCallback(async (peerId: string, pc: RTCPeerConnection) => {
     const queued = pendingCandidatesRef.current.get(peerId);
     if (queued && queued.length > 0) {
-      console.log(`[Web Mesh] Draining ${queued.length} queued ICE candidates for ${peerId}`);
       for (const cand of queued) {
         try {
           await pc.addIceCandidate(new RTCIceCandidate(cand));
@@ -327,14 +334,12 @@ export function useWebGroupCall({
       };
 
       dc.onopen = () => {
-        console.log(`[DataChannel] Connected directly to peer ${peerId}`);
         sendSync();
       };
 
       dc.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
-          console.log(`[DataChannel] Direct P2P packet from ${peerId}:`, data);
 
           if (data.type === 'host-mute') {
             const isMe = data.targetId === currentUser.id || data.targetId === socket?.id;
@@ -538,7 +543,6 @@ export function useWebGroupCall({
         const res = await fetch(`${serverUrl}/api/webrtc/config`);
         const data = await res.json();
         if (active && data?.iceServers && Array.isArray(data.iceServers)) {
-          console.log('[Web ICE Config] Loaded', data.iceServers.length, 'servers from backend');
           setIceConfig({ iceServers: data.iceServers });
         }
       } catch (err) {
@@ -779,7 +783,6 @@ export function useWebGroupCall({
       // Handle peer connection state transitions to reap dead/ghost peers immediately
       pc.onconnectionstatechange = () => {
         const cState = pc.connectionState;
-        console.log(`[Web Mesh] Connection state for ${remoteSocketId}: ${cState}`);
         if (cState === 'failed' || cState === 'closed') {
           console.warn(`[Web Mesh] Peer connection ${cState} with ${remoteSocketId}, removing tile immediately.`);
           onUserDisconnectedRef.current?.({ socketId: remoteSocketId, userId: remoteSocketId });
@@ -789,7 +792,6 @@ export function useWebGroupCall({
       // Handle ICE connection state changes and auto-restart on disconnect/failure
       pc.oniceconnectionstatechange = () => {
         const iceState = pc.iceConnectionState;
-        console.log(`[Web Mesh] ICE state for ${remoteSocketId}: ${iceState}`);
         if (iceState === 'failed' || iceState === 'disconnected') {
           const attempts = (iceRestartAttemptsRef.current.get(remoteSocketId) || 0) + 1;
           iceRestartAttemptsRef.current.set(remoteSocketId, attempts);
@@ -840,7 +842,6 @@ export function useWebGroupCall({
 
       // Remote stream received: Create a new MediaStream instance to trigger React re-renders
       pc.ontrack = (event) => {
-        console.log(`[Web Mesh] ontrack from ${remoteSocketId}: kind=${event.track.kind}`);
 
         if (event.track.kind === 'video') {
           let stream = peerStreamsRef.current.get(remoteSocketId);
@@ -864,7 +865,6 @@ export function useWebGroupCall({
             !existingVideoTracks.some((t) => t.id === event.track.id);
 
           if (isScreenShareTrack) {
-            console.log(`[Web Mesh] Valid remote screen share track from ${remoteSocketId}`);
             let screenStream = peerScreenStreamsRef.current.get(remoteSocketId);
             if (!screenStream) {
               screenStream = new MediaStream();
@@ -876,7 +876,6 @@ export function useWebGroupCall({
             peerScreenStreamsRef.current.set(remoteSocketId, freshScreenStream);
 
             event.track.onended = () => {
-              console.log(`[Web Mesh] Remote screen share track ended from ${remoteSocketId}`);
               setCallState((prev) => ({
                 ...prev,
                 participants: prev.participants.map((p) =>
@@ -906,7 +905,6 @@ export function useWebGroupCall({
           peerStreamsRef.current.set(remoteSocketId, freshStream);
 
           event.track.onunmute = () => {
-            console.log(`[Web Mesh] Video track unmuted from ${remoteSocketId}`);
             setCallState((prev) => ({
               ...prev,
               participants: prev.participants.map((p) =>
@@ -964,7 +962,6 @@ export function useWebGroupCall({
         }
 
         event.track.onunmute = () => {
-          console.log(`[Web Mesh] Track unmuted from ${remoteSocketId}: ${event.track.kind}`);
           setCallState((prev) => ({
             ...prev,
             participants: prev.participants.map((p) =>
@@ -1050,12 +1047,15 @@ export function useWebGroupCall({
       cameraEnabled: boolean = true,
       micEnabled: boolean = true,
       existingStream?: MediaStream | null,
-      isHost: boolean = false
+      isHost: boolean = false,
+      hostSecret?: string
     ) => {
       const roomCode = roomId.trim().toUpperCase() || 'TEST-ROOM';
-      const effectiveName = (userName || currentUser.name || 'Alex Johnson').trim();
+      const effectiveName = (userName || currentUser.name || 'Guest').trim().slice(0, 40);
       const initialCameraOff = mode === 'audio' || !cameraEnabled;
       const initialMuted = !micEnabled;
+      hostSecretRef.current = hostSecret;
+      setRemovedNotice(null);
 
       try {
         setCallState((prev) => ({
@@ -1065,14 +1065,16 @@ export function useWebGroupCall({
           status: 'joining',
           isCameraOff: initialCameraOff,
           isMuted: initialMuted,
-          isHost,
+          isHost: false, // Server confirms host via per-meeting hostSecret
+          hostNotification: null,
+          knockRequests: [],
           error: null,
           localParticipant: {
             ...prev.localParticipant,
             name: effectiveName,
             isCameraOff: initialCameraOff,
             isMuted: initialMuted,
-            isHost,
+            isHost: false,
             socketId: socket?.id || currentUser.id,
             userId: currentUser.id,
           },
@@ -1201,6 +1203,7 @@ export function useWebGroupCall({
               displayName: effectiveName,
               userId: currentUser.id,
               isHost,
+              hostSecret: hostSecretRef.current,
               user: {
                 id: currentUser.id,
                 name: effectiveName,
@@ -1219,7 +1222,6 @@ export function useWebGroupCall({
                     roomId: ack.roomCode || roomCode,
                   }));
                 } else {
-                  console.log(`[Web] Joined '${ack.roomCode}'. Total: ${ack.totalUsers}`);
                   if (ack.startedAt) {
                     startedAtRef.current = ack.startedAt;
                     setCallState((prev) => ({
@@ -1228,11 +1230,16 @@ export function useWebGroupCall({
                       durationSec: Math.max(0, Math.floor((Date.now() - ack.startedAt) / 1000)),
                     }));
                   }
+                  if (ack.settings) {
+                    setCallState((prev) => ({ ...prev, hostSettings: ack.settings }));
+                  }
                   if (ack.hostSocketId) {
+                    const amHost = ack.hostSocketId === socket?.id;
                     setCallState((prev) => ({
                       ...prev,
                       hostSocketId: ack.hostSocketId,
-                      isHost: ack.hostSocketId === socket?.id || prev.isHost,
+                      isHost: amHost,
+                      localParticipant: { ...prev.localParticipant, isHost: amHost },
                     }));
                   }
                   if (ack.peerInfo?.isHost !== undefined) {
@@ -1264,13 +1271,35 @@ export function useWebGroupCall({
     [currentUser, socket, setupAudioDetection]
   );
 
-  // ── Auto Re-join on Socket Reconnection ─────────────────────────
+  // ── Network Offline / Online & Auto Re-join on Socket Reconnection ───
+  useEffect(() => {
+    const onOffline = () => setIsOffline(true);
+    const onOnline = () => {
+      setIsOffline(false);
+      if (socket && !socket.connected) {
+        socket.connect();
+      }
+    };
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [socket]);
+
   useEffect(() => {
     if (!socket) return;
-    const handleReconnect = () => {
-      console.log('[Socket] Reconnected! Checking active call status...');
+    if (socket.connected) {
+      hasConnectedOnceRef.current = true;
+    }
+    const handleConnect = () => {
+      setIsOffline(false);
+      if (!hasConnectedOnceRef.current) {
+        hasConnectedOnceRef.current = true;
+        return; // Initial connection — not a reconnect
+      }
       if (stateRef.current.status === 'joined' && stateRef.current.roomId) {
-        console.log(`[Socket] Re-joining room ${stateRef.current.roomId} after reconnect`);
         socket.emit('join-room', {
           roomCode: stateRef.current.roomId,
           roomId: stateRef.current.roomId,
@@ -1278,6 +1307,7 @@ export function useWebGroupCall({
           name: stateRef.current.localParticipant.name,
           displayName: stateRef.current.localParticipant.name,
           userId: currentUser.id,
+          hostSecret: hostSecretRef.current,
           user: {
             id: currentUser.id,
             name: stateRef.current.localParticipant.name,
@@ -1288,10 +1318,24 @@ export function useWebGroupCall({
         });
       }
     };
+    const handleDisconnect = () => {
+      if (stateRef.current.status === 'joined') {
+        setIsOffline(true);
+      }
+    };
+    const handleConnectError = () => {
+      if (stateRef.current.status === 'joined' || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        setIsOffline(true);
+      }
+    };
 
-    socket.on('connect', handleReconnect);
+    socket.on('connect', handleConnect);
+    socket.on('disconnect', handleDisconnect);
+    socket.on('connect_error', handleConnectError);
     return () => {
-      socket.off('connect', handleReconnect);
+      socket.off('connect', handleConnect);
+      socket.off('disconnect', handleDisconnect);
+      socket.off('connect_error', handleConnectError);
     };
   }, [socket, currentUser.id]);
 
@@ -1474,14 +1518,18 @@ export function useWebGroupCall({
     cleanup();
     setChat([]);
     setUnreadChat(0);
+    setRemoteRecorders([]);
 
     setCallState((prev) => ({
       ...prev,
       status: 'idle',
-      roomId: null,
+      // Keep roomId so user can rejoin the same meeting (BUG-23)
       participants: [],
       durationSec: 0,
       isScreenSharing: false,
+      isHost: false,
+      hostNotification: null,
+      knockRequests: [],
     }));
   }, [cleanup, socket]);
 
@@ -2034,12 +2082,13 @@ export function useWebGroupCall({
   const onHostRemove = useCallback(() => {
     if (stateRef.current.status === 'idle') return;
     leaveGroupCallRef.current();
-    alert('You were removed from the meeting by the host.');
+    setRemovedNotice('You were removed from the meeting by the host.');
   }, []);
 
   const onHostSettingsUpdate = useCallback(
     (payload: any = {}) => {
       const rawSettings = payload?.settings || payload || {};
+      const prevSettings = stateRef.current.hostSettings;
       const allowMic = typeof rawSettings.allowMic === 'boolean'
         ? rawSettings.allowMic
         : (typeof rawSettings.allowUnmute === 'boolean' ? rawSettings.allowUnmute : true);
@@ -2052,9 +2101,12 @@ export function useWebGroupCall({
       const allowChat = typeof rawSettings.allowChat === 'boolean'
         ? rawSettings.allowChat
         : true;
+      const allowRecording = typeof rawSettings.allowRecording === 'boolean'
+        ? rawSettings.allowRecording
+        : false;
       const waitingRoom = typeof rawSettings.waitingRoom === 'boolean'
         ? rawSettings.waitingRoom
-        : (typeof rawSettings.requireApprovalToJoin === 'boolean' ? rawSettings.requireApprovalToJoin : false);
+        : (typeof rawSettings.requireApprovalToJoin === 'boolean' ? rawSettings.requireApprovalToJoin : true);
 
       const updated: HostSettings = {
         allowScreenShare,
@@ -2063,6 +2115,7 @@ export function useWebGroupCall({
         allowUnmute: allowMic,
         allowVideo,
         allowCamera: allowVideo,
+        allowRecording,
         waitingRoom,
         requireApprovalToJoin: waitingRoom,
       };
@@ -2084,6 +2137,11 @@ export function useWebGroupCall({
         if (socket?.connected) {
           socket.emit('toggle-audio', { enabled: false, isMuted: true });
         }
+      } else if (allowMic && !prevSettings.allowUnmute && !stateRef.current.isHost) {
+        setCallState((prev) => ({
+          ...prev,
+          hostNotification: 'The host has re-enabled microphones. You can unmute now.',
+        }));
       }
 
       // If host disabled video permission, immediately turn off participant's camera:
@@ -2098,6 +2156,11 @@ export function useWebGroupCall({
         if (socket?.connected) {
           socket.emit('toggle-video', { enabled: false, isCameraOff: true });
         }
+      } else if (allowVideo && !prevSettings.allowCamera && !stateRef.current.isHost) {
+        setCallState((prev) => ({
+          ...prev,
+          hostNotification: 'The host has re-enabled cameras.',
+        }));
       }
 
       // If host disabled screen share, immediately stop participant's screen share:
@@ -2122,13 +2185,13 @@ export function useWebGroupCall({
         ? payload
         : [];
 
-      console.log(`[Web Mesh] Received all-users list with ${rawUsers.length} peers`);
-
-      const isFirst = rawUsers.length === 0;
       const startedAt = payload?.startedAt;
       const hostSocketId = payload?.hostSocketId;
       if (startedAt) {
         startedAtRef.current = startedAt;
+      }
+      if (Array.isArray(payload?.activeRecorders)) {
+        setRemoteRecorders(payload.activeRecorders);
       }
 
       setCallState((prev) => {
@@ -2147,14 +2210,19 @@ export function useWebGroupCall({
             isHost: u.isHost ?? (hostSocketId ? hostSocketId === uid : false),
           });
         }
-        const isMeHost = hostSocketId
-          ? hostSocketId === socket?.id
-          : (isFirst || prev.isHost);
+        // Only treat local user as host if server explicitly confirms via myInfo.isHost or hostSocketId
+        const isMeHost =
+          typeof payload?.myInfo?.isHost === 'boolean'
+            ? payload.myInfo.isHost
+            : hostSocketId
+            ? hostSocketId === socket?.id
+            : prev.isHost;
 
         return {
           ...prev,
           startedAt: startedAt || prev.startedAt,
           hostSocketId: hostSocketId || prev.hostSocketId,
+          hostSettings: payload?.settings ? { ...prev.hostSettings, ...payload.settings } : prev.hostSettings,
           durationSec: startedAt
             ? Math.max(0, Math.floor((Date.now() - startedAt) / 1000))
             : prev.durationSec,
@@ -2193,7 +2261,6 @@ export function useWebGroupCall({
         return; // Ignore self
       }
 
-      console.log(`[Web Mesh] user-connected: ${userName} (${socketId}). Total: ${payload.totalUsers}`);
 
       setCallState((prev) => ({
         ...prev,
@@ -2217,7 +2284,6 @@ export function useWebGroupCall({
       const remoteOffer = offer || sdp;
       if (!peerId || !remoteOffer || peerId === socket.id || peerId === currentUser.id) return;
 
-      console.log(`[Web Mesh] Received offer from ${peerId}`);
       const pc = await createPeer(peerId, undefined, false);
       if (!pc) return;
 
@@ -2261,7 +2327,6 @@ export function useWebGroupCall({
       const remoteAnswer = answer || sdp;
       if (!peerId || !remoteAnswer) return;
 
-      console.log(`[Web Mesh] Received answer from ${peerId}`);
       const pc = peersRef.current.get(peerId);
       if (pc) {
         if (pc.signalingState !== 'have-local-offer') {
@@ -2307,7 +2372,6 @@ export function useWebGroupCall({
       const peerId = payload.socketId || payload.userId || payload.id;
       if (!peerId) return;
 
-      console.log(`[Web Mesh] User disconnected / removing ghost tile:`, peerId);
 
       // Close WebRTC peer connection
       for (const [key, pc] of peersRef.current.entries()) {
@@ -2438,18 +2502,32 @@ export function useWebGroupCall({
       const updatedName = payload.userName || payload.name;
       if (!peerId || !updatedName) return;
 
-      setCallState((prev) => ({
-        ...prev,
-        participants: prev.participants.map((p) => {
-          const match =
+      setCallState((prev) => {
+        const oldPeer = prev.participants.find(
+          (p) =>
             p.id === peerId ||
             p.socketId === peerId ||
-            p.userId === peerId ||
-            (payload.socketId && p.socketId === payload.socketId) ||
-            (payload.userId && p.userId === payload.userId);
-          return match ? { ...p, name: updatedName } : p;
-        }),
-      }));
+            p.userId === peerId
+        );
+        const updatedNotification =
+          oldPeer?.name && prev.hostNotification && prev.hostNotification.includes(oldPeer.name)
+            ? prev.hostNotification.replace(oldPeer.name, updatedName)
+            : prev.hostNotification;
+
+        return {
+          ...prev,
+          hostNotification: updatedNotification,
+          participants: prev.participants.map((p) => {
+            const match =
+              p.id === peerId ||
+              p.socketId === peerId ||
+              p.userId === peerId ||
+              (payload.socketId && p.socketId === payload.socketId) ||
+              (payload.userId && p.userId === payload.userId);
+            return match ? { ...p, name: updatedName } : p;
+          }),
+        };
+      });
     };
 
     // 10. Screen Share Toggle Listener (from Socket)
@@ -2483,7 +2561,6 @@ export function useWebGroupCall({
 
     // 11. Waiting Room Approval Events
     const onWaitingApproval = ({ roomCode }: { roomCode: string }) => {
-      console.log(`[Waiting Room] Waiting for host approval in room ${roomCode}`);
       setCallState((prev) => ({
         ...prev,
         status: 'waiting_approval',
@@ -2492,7 +2569,6 @@ export function useWebGroupCall({
     };
 
     const onAdmitted = ({ roomCode }: { roomCode: string }) => {
-      console.log(`[Waiting Room] Host admitted user into room ${roomCode}`);
       const targetRoom = roomCode || stateRef.current.roomId;
       setCallState((prev) => ({
         ...prev,
@@ -2522,14 +2598,12 @@ export function useWebGroupCall({
         },
         (ack: any) => {
           if (ack) {
-            console.log(`[Web] Admitted into '${ack.roomCode}'. Total: ${ack.totalUsers}`);
           }
         }
       );
     };
 
     const onDenied = ({ roomCode }: { roomCode: string }) => {
-      console.log(`[Waiting Room] Host denied entry into room ${roomCode}`);
       setCallState((prev) => ({
         ...prev,
         status: 'denied',
@@ -2538,7 +2612,6 @@ export function useWebGroupCall({
     };
 
     const onKnockRequest = (req: { socketId: string; userId: string; userName: string }) => {
-      console.log(`[Waiting Room] Knock request from ${req.userName} (${req.socketId})`);
       setCallState((prev) => ({
         ...prev,
         knockRequests: [
@@ -2554,7 +2627,6 @@ export function useWebGroupCall({
       if (!newHostSocketId) return;
 
       const isMeNowHost = socket?.id === newHostSocketId || currentUser.id === newHost.userId;
-      console.log(`[Web] Host changed event: ${newHost.userName} (${newHostSocketId}) is now host. IsMeHost: ${isMeNowHost}`);
       setCallState((prev) => ({
         ...prev,
         isHost: isMeNowHost,
@@ -2571,6 +2643,12 @@ export function useWebGroupCall({
           isHost: isMeNowHost,
         },
       }));
+    };
+
+    const onRecordingStatus = (payload: any = {}) => {
+      if (Array.isArray(payload?.activeRecorders)) {
+        setRemoteRecorders(payload.activeRecorders);
+      }
     };
 
     // Register clean, non-duplicate standard socket events
@@ -2590,6 +2668,7 @@ export function useWebGroupCall({
     socket.on('peer:toggle-screen-share', onPeerToggleScreenShare);
     socket.on('hand-raise', onPeerHandRaise);
     socket.on('change-name', onPeerNameChange);
+    socket.on('recording-status', onRecordingStatus);
     // Waiting room events
     socket.on('room:waiting-approval', onWaitingApproval);
     socket.on('room:admitted', onAdmitted);
@@ -2623,6 +2702,7 @@ export function useWebGroupCall({
       socket.off('peer:toggle-screen-share', onPeerToggleScreenShare);
       socket.off('hand-raise', onPeerHandRaise);
       socket.off('change-name', onPeerNameChange);
+      socket.off('recording-status', onRecordingStatus);
       socket.off('room:waiting-approval', onWaitingApproval);
       socket.off('room:admitted', onAdmitted);
       socket.off('room:denied', onDenied);
@@ -2795,6 +2875,9 @@ export function useWebGroupCall({
       const allowChat = typeof newSettings.allowChat === 'boolean'
         ? newSettings.allowChat
         : stateRef.current.hostSettings.allowChat;
+      const allowRecording = typeof newSettings.allowRecording === 'boolean'
+        ? newSettings.allowRecording
+        : Boolean(stateRef.current.hostSettings.allowRecording);
       const waitingRoom = typeof newSettings.waitingRoom === 'boolean'
         ? newSettings.waitingRoom
         : (typeof newSettings.requireApprovalToJoin === 'boolean' ? newSettings.requireApprovalToJoin : stateRef.current.hostSettings.requireApprovalToJoin);
@@ -2806,6 +2889,7 @@ export function useWebGroupCall({
         allowUnmute: allowMic,
         allowVideo,
         allowCamera: allowVideo,
+        allowRecording,
         waitingRoom,
         requireApprovalToJoin: waitingRoom,
       };
@@ -2860,12 +2944,38 @@ export function useWebGroupCall({
       if (!socket?.connected) return;
       socket.emit('make-host', { targetSocketId }, (res: any) => {
         if (res && !res.ok) {
-          alert(res.error || 'Failed to transfer host role');
+          setCallState((prev) => ({
+            ...prev,
+            hostNotification: res.error || 'Failed to transfer host role.',
+          }));
         }
       });
     },
     [socket]
   );
+
+  const notifyRecordingStart = useCallback(
+    (recType: 'audio' | 'screen'): Promise<{ ok: boolean; error?: string }> => {
+      return new Promise((resolve) => {
+        if (!stateRef.current.isHost && !stateRef.current.hostSettings.allowRecording) {
+          resolve({ ok: false, error: 'Only the host (or permitted participants) can record this meeting.' });
+          return;
+        }
+        if (!socket?.connected) {
+          resolve({ ok: true });
+          return;
+        }
+        socket.emit('recording:start', { roomId: stateRef.current.roomId, recordingType: recType }, (res: any) => {
+          resolve(res || { ok: true });
+        });
+      });
+    },
+    [socket]
+  );
+
+  const notifyRecordingStop = useCallback(() => {
+    socket?.emit('recording:stop', { roomId: stateRef.current.roomId });
+  }, [socket]);
 
   // Keep refs to late-defined callbacks so socket listeners can call them safely
   toggleScreenShareRef.current = toggleScreenShare;
@@ -2875,6 +2985,12 @@ export function useWebGroupCall({
     callState,
     localStream,
     screenStream,
+    isOffline,
+    remoteRecorders,
+    removedNotice,
+    clearRemovedNotice: () => setRemovedNotice(null),
+    notifyRecordingStart,
+    notifyRecordingStop,
     joinGroupCall,
     leaveGroupCall,
     changeName,

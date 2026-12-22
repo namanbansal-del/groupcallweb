@@ -67,6 +67,10 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call }) => {
     admitParticipant,
     denyParticipant,
     makeHost,
+    isOffline,
+    remoteRecorders,
+    notifyRecordingStart,
+    notifyRecordingStop,
   } = call;
 
   const {
@@ -139,7 +143,7 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call }) => {
       ...callState.localParticipant,
       stream: activeLocalStream,
       isMuted: callState.isMuted,
-      isCameraOff: callState.isScreenSharing ? false : callState.isCameraOff,
+      isCameraOff: callState.isCameraOff,
       isHandRaised: callState.isHandRaised,
       isScreenSharing: callState.isScreenSharing,
     };
@@ -300,6 +304,13 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call }) => {
         })}
       </div>
 
+      {/* Network Offline / Reconnecting Banner (BUG-24) */}
+      {isOffline && (
+        <div className="offline-reconnect-banner" role="alert">
+          <span>You&apos;re offline – reconnecting…</span>
+        </div>
+      )}
+
       {/* Host Admit/Deny Floating Banner (Google Meet style) */}
       {callState.isHost && (callState.knockRequests || []).length > 0 && (
         <div className="host-knock-banner">
@@ -379,22 +390,28 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call }) => {
         </div>
       )}
 
-      {/* Active Recording Status Banner */}
-      {isRecording && (
+      {/* Active Recording Status Banner (Visible to Everyone, BUG-19) */}
+      {(isRecording || remoteRecorders.length > 0) && (
         <div className="recording-status-banner">
           <div className="recording-pulsing-dot" />
           <span>
-            Recording {recordingType === 'screen' ? 'Screen & Audio' : 'Audio Only'} (
-            {formatDuration(recordingDurationSec)})
+            {isRecording
+              ? `Recording ${recordingType === 'screen' ? 'Screen & Audio' : 'Audio Only'} (${formatDuration(recordingDurationSec)})`
+              : `${remoteRecorders.map((r) => r.userName).join(', ')} is recording this meeting`}
           </span>
-          <button
-            type="button"
-            className="btn-stop-recording-pill"
-            onClick={stopRecording}
-            title="Stop and save recording"
-          >
-            <Square size={12} fill="#FFFFFF" /> Stop Recording
-          </button>
+          {isRecording && (
+            <button
+              type="button"
+              className="btn-stop-recording-pill"
+              onClick={() => {
+                stopRecording();
+                notifyRecordingStop();
+              }}
+              title="Stop and save recording"
+            >
+              <Square size={12} fill="#FFFFFF" /> Stop Recording
+            </button>
+          )}
         </div>
       )}
 
@@ -408,7 +425,7 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call }) => {
       )}
 
       {/* Main Calling Stage */}
-      <main className="call-stage-area">
+      <main className={`call-stage-area ${isChatOpen ? 'panel-open' : ''}`}>
         {/* Previous Page Arrow */}
         {!isAnyScreenSharing && safePage > 0 && (
           <button
@@ -585,7 +602,7 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call }) => {
             type="button"
             className="btn-dock-copy"
             onClick={handleCopyRoomCode}
-            title="Copy Room ID to invite others"
+            title="Copy invite link"
           >
             {copiedRoom ? <Check size={12} color="#10B981" /> : <Copy size={12} />}
             <span className="dock-copy-label">{copiedRoom ? 'Copied' : 'Copy'}</span>
@@ -959,21 +976,28 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call }) => {
         isRecording={isRecording}
         recordingType={recordingType}
         recordingDurationSec={recordingDurationSec}
-        onStartScreenRecord={() =>
+        onStartScreenRecord={async () => {
+          const res = await notifyRecordingStart('screen');
+          if (!res.ok) return;
           startScreenRecording({
             localStream,
             participants: allUsers,
             roomId: callState.roomId,
-          })
-        }
-        onStartAudioRecord={() =>
+          });
+        }}
+        onStartAudioRecord={async () => {
+          const res = await notifyRecordingStart('audio');
+          if (!res.ok) return;
           startAudioRecording({
             localStream,
             participants: allUsers,
             roomId: callState.roomId,
-          })
-        }
-        onStopRecord={stopRecording}
+          });
+        }}
+        onStopRecord={() => {
+          stopRecording();
+          notifyRecordingStop();
+        }}
         onToggleScreenShare={handleScreenShareClick}
         isScreenSharing={callState.isScreenSharing}
         onToggleChat={() => {
@@ -988,6 +1012,7 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call }) => {
         onCopyRoomLink={handleCopyRoomCode}
         hasCopied={copiedRoom}
         isHost={callState.isHost}
+        canRecord={Boolean(callState.hostSettings.allowRecording)}
         onOpenHostControls={() => setIsHostControlsOpen(true)}
       />
     </div>

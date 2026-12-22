@@ -179,7 +179,32 @@ export const HostControlsModal: React.FC<HostControlsModalProps> = ({
               </label>
             </div>
 
-            {/* 5. Waiting Room / Ask to join */}
+            {/* 5. Allow Recording */}
+            <div className="host-toggle-row">
+              <div className="host-toggle-item-info">
+                <div className="toggle-icon-wrap">
+                  <Video size={18} color="#94A3B8" />
+                </div>
+                <div>
+                  <span className="toggle-item-title">Allow recording</span>
+                  <span className="toggle-item-desc">
+                    Let participants record audio or screen during the call
+                  </span>
+                </div>
+              </div>
+              <label className="switch-toggle">
+                <input
+                  type="checkbox"
+                  checked={Boolean(hostSettings.allowRecording)}
+                  onChange={(e) =>
+                    onUpdateSettings({ allowRecording: e.target.checked })
+                  }
+                />
+                <span className="switch-slider" />
+              </label>
+            </div>
+
+            {/* 6. Waiting Room / Ask to join */}
             <div className="host-toggle-row">
               <div className="host-toggle-item-info">
                 <div className="toggle-icon-wrap">

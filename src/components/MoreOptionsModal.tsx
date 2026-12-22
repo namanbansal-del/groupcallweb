@@ -36,6 +36,7 @@ interface MoreOptionsModalProps {
   onCopyRoomLink: () => void;
   hasCopied: boolean;
   isHost?: boolean;
+  canRecord?: boolean;
   onOpenHostControls?: () => void;
 }
 
@@ -60,6 +61,7 @@ export const MoreOptionsModal: React.FC<MoreOptionsModalProps> = ({
   onCopyRoomLink,
   hasCopied,
   isHost = false,
+  canRecord = false,
   onOpenHostControls,
 }) => {
   if (!isOpen) return null;
@@ -127,64 +129,68 @@ export const MoreOptionsModal: React.FC<MoreOptionsModalProps> = ({
           </button>
 
           {/* 2. Record Screen with Audio */}
-          <button
-            type="button"
-            className={`sheet-item-btn ${isRecording && recordingType === 'screen' ? 'recording-active' : ''}`}
-            onClick={() => {
-              onClose();
-              if (isRecording && recordingType === 'screen') {
-                onStopRecord();
-              } else {
-                onStartScreenRecord();
-              }
-            }}
-          >
-            <div className={`sheet-item-icon ${isRecording && recordingType === 'screen' ? 'bg-red-pulse' : 'bg-blue'}`}>
-              {isRecording && recordingType === 'screen' ? (
-                <Square size={18} color="#FFFFFF" fill="#FFFFFF" />
-              ) : (
-                <Video size={20} color="#60A5FA" />
-              )}
-            </div>
-            <div className="sheet-item-text">
-              <span className="sheet-item-title">
-                {isRecording && recordingType === 'screen'
-                  ? `Stop Recording (${formatSecs(recordingDurationSec)})`
-                  : 'Record Screen with Audio'}
-              </span>
-              <span className="sheet-item-desc">Save full screen video & mixed audio</span>
-            </div>
-          </button>
+          {(isHost || canRecord || (isRecording && recordingType === 'screen')) && (
+            <button
+              type="button"
+              className={`sheet-item-btn ${isRecording && recordingType === 'screen' ? 'recording-active' : ''}`}
+              onClick={() => {
+                onClose();
+                if (isRecording && recordingType === 'screen') {
+                  onStopRecord();
+                } else {
+                  onStartScreenRecord();
+                }
+              }}
+            >
+              <div className={`sheet-item-icon ${isRecording && recordingType === 'screen' ? 'bg-red-pulse' : 'bg-blue'}`}>
+                {isRecording && recordingType === 'screen' ? (
+                  <Square size={18} color="#FFFFFF" fill="#FFFFFF" />
+                ) : (
+                  <Video size={20} color="#60A5FA" />
+                )}
+              </div>
+              <div className="sheet-item-text">
+                <span className="sheet-item-title">
+                  {isRecording && recordingType === 'screen'
+                    ? `Stop Recording (${formatSecs(recordingDurationSec)})`
+                    : 'Record Screen with Audio'}
+                </span>
+                <span className="sheet-item-desc">Save full screen video & mixed audio</span>
+              </div>
+            </button>
+          )}
 
-          {/* 3. Record Audio Only (MP3) */}
-          <button
-            type="button"
-            className={`sheet-item-btn ${isRecording && recordingType === 'audio' ? 'recording-active' : ''}`}
-            onClick={() => {
-              onClose();
-              if (isRecording && recordingType === 'audio') {
-                onStopRecord();
-              } else {
-                onStartAudioRecord();
-              }
-            }}
-          >
-            <div className={`sheet-item-icon ${isRecording && recordingType === 'audio' ? 'bg-red-pulse' : 'bg-emerald'}`}>
-              {isRecording && recordingType === 'audio' ? (
-                <Square size={18} color="#FFFFFF" fill="#FFFFFF" />
-              ) : (
-                <Mic size={20} color="#34D399" />
-              )}
-            </div>
-            <div className="sheet-item-text">
-              <span className="sheet-item-title">
-                {isRecording && recordingType === 'audio'
-                  ? `Stop Audio Recording (${formatSecs(recordingDurationSec)})`
-                  : 'Record Audio Only (MP3)'}
-              </span>
-              <span className="sheet-item-desc">Save high quality voice recording</span>
-            </div>
-          </button>
+          {/* 3. Record Audio Only */}
+          {(isHost || canRecord || (isRecording && recordingType === 'audio')) && (
+            <button
+              type="button"
+              className={`sheet-item-btn ${isRecording && recordingType === 'audio' ? 'recording-active' : ''}`}
+              onClick={() => {
+                onClose();
+                if (isRecording && recordingType === 'audio') {
+                  onStopRecord();
+                } else {
+                  onStartAudioRecord();
+                }
+              }}
+            >
+              <div className={`sheet-item-icon ${isRecording && recordingType === 'audio' ? 'bg-red-pulse' : 'bg-emerald'}`}>
+                {isRecording && recordingType === 'audio' ? (
+                  <Square size={18} color="#FFFFFF" fill="#FFFFFF" />
+                ) : (
+                  <Mic size={20} color="#34D399" />
+                )}
+              </div>
+              <div className="sheet-item-text">
+                <span className="sheet-item-title">
+                  {isRecording && recordingType === 'audio'
+                    ? `Stop Audio Recording (${formatSecs(recordingDurationSec)})`
+                    : 'Record Audio Only'}
+                </span>
+                <span className="sheet-item-desc">Save high quality voice recording (WebM)</span>
+              </div>
+            </button>
+          )}
 
           {/* 4. Share Screen (Ensured for Android, iOS, Desktop) */}
           <button
@@ -257,7 +263,9 @@ export const MoreOptionsModal: React.FC<MoreOptionsModalProps> = ({
             </div>
             <div className="sheet-item-text">
               <span className="sheet-item-title">Participants</span>
-              <span className="sheet-item-desc">{participantCount} people in meeting</span>
+              <span className="sheet-item-desc">
+                {participantCount === 1 ? '1 person in meeting' : `${participantCount} people in meeting`}
+              </span>
             </div>
           </button>
 
