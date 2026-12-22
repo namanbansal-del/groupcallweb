@@ -25,6 +25,7 @@
  */
 
 import http from 'http';
+import crypto from 'crypto';
 import { Server } from 'socket.io';
 
 const PORT = process.env.PORT || 4000;
@@ -58,10 +59,28 @@ const roomQuestions = new Map(); // roomCode -> Array<Question>
 const graceTimers = new Map(); // `${roomCode}:${userId}` -> timeoutId
 
 // In-Memory User Auth Store & OTP Store
-const usersByPhone = new Map(); // phone -> { id, name, phone, password, createdAt }
+const usersByPhone = new Map(); // phone -> { id, name, phone, passwordHash, createdAt }
 const usersById = new Map(); // id -> user
 const tokensMap = new Map(); // token -> user
 const otpStore = new Map(); // phone -> { code, expiresAt }
+
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifyPassword(password, storedHash) {
+  if (!storedHash || !storedHash.includes(':')) return false;
+  const [salt, expected] = storedHash.split(':');
+  const actual = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return crypto.timingSafeEqual(Buffer.from(actual, 'hex'), Buffer.from(expected, 'hex'));
+}
+
+function isRoomAdmin(meta, socketId) {
+  if (!meta) return false;
+  return meta.hostSocketId === socketId || Boolean(meta.coHostSocketIds?.has(socketId));
+}
 
 function generateToken(user) {
   const payload = {
@@ -168,18 +187,19 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     let user = usersByPhone.get(cleanPhone);
+    const passwordHash = hashPassword(newPassword);
     if (!user) {
       user = {
         id: `user_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         name: `User ${cleanPhone.slice(-4)}`,
         phone: cleanPhone,
-        password: newPassword,
+        passwordHash,
         createdAt: new Date().toISOString(),
       };
       usersByPhone.set(cleanPhone, user);
       usersById.set(user.id, user);
     } else {
-      user.password = newPassword;
+      user.passwordHash = passwordHash;
     }
     otpStore.delete(cleanPhone);
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -212,19 +232,20 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     let user = usersByPhone.get(cleanPhone);
+    const passwordHash = hashPassword(password);
     if (!user) {
       user = {
         id: `user_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         name: (name || cleanPhone).trim().slice(0, 40),
         phone: cleanPhone,
-        password,
+        passwordHash,
         createdAt: new Date().toISOString(),
       };
       usersByPhone.set(cleanPhone, user);
       usersById.set(user.id, user);
     } else {
       if (name) user.name = name.trim().slice(0, 40);
-      user.password = password;
+      user.passwordHash = passwordHash;
     }
     const token = generateToken(user);
     res.writeHead(201, { 'Content-Type': 'application/json' });
@@ -248,7 +269,7 @@ const server = http.createServer(async (req, res) => {
     }
     const cleanPhone = String(phone).trim();
     let user = usersByPhone.get(cleanPhone);
-    if (user && user.password && user.password !== password) {
+    if (user && user.passwordHash && !verifyPassword(password, user.passwordHash)) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Incorrect password' }));
       return;
@@ -258,7 +279,7 @@ const server = http.createServer(async (req, res) => {
         id: `user_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         name: `User ${cleanPhone.slice(-4)}`,
         phone: cleanPhone,
-        password,
+        passwordHash: hashPassword(password),
         createdAt: new Date().toISOString(),
       };
       usersByPhone.set(cleanPhone, user);
@@ -849,13 +870,13 @@ function registerSocketHandlers(namespace) {
     socket.on('user:update-name', handleNameChange);
 
     // ── 6. HOST CONTROL EVENTS ─────────────────────────────────────
-    // Host can mute a specific participant
+    // Host or Co-Host can mute a specific participant
     socket.on('host:mute-user', (payload) => {
       const { targetId, roomId } = payload || {};
       const roomCode = (roomId || (socketMeta.get(socket.id)?.roomCode) || '').toUpperCase();
       if (!roomCode || !targetId) return;
       const meta = roomMeta.get(roomCode);
-      if (meta?.hostSocketId && meta.hostSocketId !== socket.id) return;
+      if (meta && !isRoomAdmin(meta, socket.id)) return;
       const room = rooms.get(roomCode);
       if (!room) return;
       let matchedSid = targetId;
@@ -912,11 +933,13 @@ function registerSocketHandlers(namespace) {
       console.log(`[Host Control] Host ${socket.id} muted participant ${matchedSid} in '${roomCode}'`);
     });
 
-    // Host can mute everyone (Supports both 'mute-all' and 'host:mute-all')
+    // Host or Co-Host can mute everyone (Supports both 'mute-all' and 'host:mute-all')
     const handleMuteAll = (payload = {}) => {
       const { roomId } = payload || {};
       const roomCode = (roomId || (socketMeta.get(socket.id)?.roomCode) || '').toUpperCase();
       if (!roomCode) return;
+      const meta = roomMeta.get(roomCode);
+      if (meta && !isRoomAdmin(meta, socket.id)) return;
       const room = rooms.get(roomCode);
       if (!room) return;
 
@@ -992,13 +1015,13 @@ function registerSocketHandlers(namespace) {
       });
     });
 
-    // Host can remove a participant
+    // Host or Co-Host can remove a participant
     socket.on('host:remove-user', (payload) => {
       const { targetId, roomId } = payload || {};
       const roomCode = (roomId || (socketMeta.get(socket.id)?.roomCode) || '').toUpperCase();
       if (!roomCode || !targetId) return;
       const meta = roomMeta.get(roomCode);
-      if (meta?.hostSocketId && meta.hostSocketId !== socket.id) return;
+      if (meta && !isRoomAdmin(meta, socket.id)) return;
       const room = rooms.get(roomCode);
       if (!room) return;
       let targetSid = null;
@@ -1045,13 +1068,13 @@ function registerSocketHandlers(namespace) {
       }
     });
 
-    // Host can update meeting permissions (Supports both 'update-host-controls' and 'host:settings-update')
+    // Host or Co-Host can update meeting permissions (Supports both 'update-host-controls' and 'host:settings-update')
     const handleUpdateHostControls = (payload = {}) => {
       const { settings, roomId } = payload || {};
       const roomCode = (roomId || (socketMeta.get(socket.id)?.roomCode) || '').toUpperCase();
       if (!roomCode) return;
       const meta = roomMeta.get(roomCode);
-      if (meta?.hostSocketId && meta.hostSocketId !== socket.id) return;
+      if (meta && !isRoomAdmin(meta, socket.id)) return;
       const rawSettings = settings || payload || {};
 
       const allowMic = typeof rawSettings.allowMic === 'boolean'
@@ -1161,13 +1184,14 @@ function registerSocketHandlers(namespace) {
       io.of('/call').to(roomCode).emit('recording-status', recPayload);
     });
 
-    // Host admits a participant waiting in waiting room
+    // Host or Co-Host admits a participant waiting in waiting room
     socket.on('host:admit-entry', (payload = {}) => {
       const { targetId, roomId } = payload;
       const roomCode = (roomId || (socketMeta.get(socket.id)?.roomCode) || '').toUpperCase();
       if (!roomCode || !targetId) return;
 
       const meta = roomMeta.get(roomCode);
+      if (meta && !isRoomAdmin(meta, socket.id)) return;
       if (meta && meta.pendingKnocks?.has(targetId)) {
         const knock = meta.pendingKnocks.get(targetId);
         if (knock?.userId && meta.kickedUsers) meta.kickedUsers.delete(knock.userId);
@@ -1182,13 +1206,14 @@ function registerSocketHandlers(namespace) {
       }
     });
 
-    // Host denies a participant waiting in waiting room
+    // Host or Co-Host denies a participant waiting in waiting room
     socket.on('host:deny-entry', (payload = {}) => {
       const { targetId, roomId } = payload;
       const roomCode = (roomId || (socketMeta.get(socket.id)?.roomCode) || '').toUpperCase();
       if (!roomCode || !targetId) return;
 
       const meta = roomMeta.get(roomCode);
+      if (meta && !isRoomAdmin(meta, socket.id)) return;
       if (meta && meta.pendingKnocks?.has(targetId)) {
         meta.pendingKnocks.delete(targetId);
       }
@@ -1376,6 +1401,8 @@ function registerSocketHandlers(namespace) {
       const meta = socketMeta.get(socket.id);
       const roomCode = (payload.roomId || meta?.roomCode || '').toUpperCase();
       if (!roomCode || !Array.isArray(payload.assignments)) return;
+      const rMeta = roomMeta.get(roomCode);
+      if (rMeta && !isRoomAdmin(rMeta, socket.id)) return;
       for (const assign of payload.assignments) {
         const targetSocket = io.of('/').sockets.get(assign.socketId) || io.of('/call').sockets.get(assign.socketId);
         if (targetSocket) {
@@ -1392,6 +1419,8 @@ function registerSocketHandlers(namespace) {
       const meta = socketMeta.get(socket.id);
       const roomCode = (payload.mainRoomCode || payload.roomId || meta?.roomCode || '').toUpperCase();
       if (!roomCode) return;
+      const rMeta = roomMeta.get(roomCode);
+      if (rMeta && !isRoomAdmin(rMeta, socket.id)) return;
       io.of('/').emit('breakout:return', { mainRoomCode: roomCode });
       io.of('/call').emit('breakout:return', { mainRoomCode: roomCode });
     });

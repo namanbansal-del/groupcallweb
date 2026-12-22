@@ -446,7 +446,7 @@ export function useWebGroupCall({
             const isMe = data.targetId === currentUser.id || data.targetId === socket?.id;
             if (isMe) {
               leaveGroupCall();
-              alert('You were removed from the meeting by the host.');
+              setRemovedNotice('You were removed from the meeting by the host.');
             }
             return;
           }

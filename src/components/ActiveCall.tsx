@@ -321,6 +321,8 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call, serverUrl = '' }) 
     ? callState.isMuted
     : (screenshareUser?.isMuted ?? false);
 
+  const [uiNotice, setUiNotice] = useState<string | null>(null);
+
   const handleScreenShareClick = () => {
     if (
       typeof navigator !== 'undefined' &&
@@ -329,8 +331,8 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call, serverUrl = '' }) 
     ) {
       toggleScreenShare();
     } else {
-      alert(
-        'Screen sharing is not supported by your current browser. Please update Google Chrome on Android or use Chrome on Desktop.'
+      setUiNotice(
+        'Screen sharing is not supported by your current browser. Please use Chrome or Edge on desktop or updated Chrome on Android.'
       );
     }
   };
@@ -477,6 +479,27 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call, serverUrl = '' }) 
           <span>
             Assigned to <strong>{breakoutAssignment.roomName}</strong> ({breakoutAssignment.breakoutRoomCode})
           </span>
+          <button
+            type="button"
+            className="btn-knock-admit"
+            style={{ marginLeft: 8 }}
+            onClick={() => {
+              const targetRoom =
+                callState.roomId === breakoutAssignment.breakoutRoomCode
+                  ? breakoutAssignment.mainRoomCode
+                  : breakoutAssignment.breakoutRoomCode;
+              call.joinGroupCall(
+                targetRoom,
+                callState.mode,
+                callState.localParticipant.name,
+                !callState.isCameraOff,
+                !callState.isMuted,
+                localStream
+              );
+            }}
+          >
+            {callState.roomId === breakoutAssignment.breakoutRoomCode ? 'Return to Main' : 'Join Breakout'}
+          </button>
         </div>
       )}
 
@@ -515,15 +538,18 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call, serverUrl = '' }) 
         </div>
       )}
 
-      {/* Host Meeting Notification Banner */}
-      {callState.hostNotification && (
+      {/* Host / UI Meeting Notification Banner */}
+      {(callState.hostNotification || uiNotice) && (
         <div className="host-notification-banner">
           <Shield size={16} className="host-banner-icon" />
-          <span>{callState.hostNotification}</span>
+          <span>{uiNotice || callState.hostNotification}</span>
           <button
             type="button"
             className="btn-close-notify"
-            onClick={clearHostNotification}
+            onClick={() => {
+              setUiNotice(null);
+              clearHostNotification();
+            }}
             aria-label="Dismiss notification"
           >
             <X size={14} />
@@ -1299,7 +1325,10 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call, serverUrl = '' }) 
         recordingDurationSec={recordingDurationSec}
         onStartScreenRecord={async () => {
           const res = await notifyRecordingStart('screen');
-          if (!res.ok) return;
+          if (!res.ok) {
+            setUiNotice(res.error || 'Recording is only allowed when permitted by the host.');
+            return;
+          }
           const allowedPeers = allUsers.filter(
             (u) => !declinedRecorderIds.includes(u.socketId || u.id)
           );
@@ -1307,11 +1336,15 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call, serverUrl = '' }) 
             localStream,
             participants: allowedPeers,
             roomId: callState.roomId,
+            onError: setUiNotice,
           });
         }}
         onStartAudioRecord={async () => {
           const res = await notifyRecordingStart('audio');
-          if (!res.ok) return;
+          if (!res.ok) {
+            setUiNotice(res.error || 'Recording is only allowed when permitted by the host.');
+            return;
+          }
           const allowedPeers = allUsers.filter(
             (u) => !declinedRecorderIds.includes(u.socketId || u.id)
           );
@@ -1319,6 +1352,7 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call, serverUrl = '' }) 
             localStream,
             participants: allowedPeers,
             roomId: callState.roomId,
+            onError: setUiNotice,
           });
         }}
         onStopRecord={() => {

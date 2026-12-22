@@ -7,6 +7,7 @@ interface StartRecordingOptions {
   localStream: MediaStream | null;
   participants: Participant[];
   roomId: string | null;
+  onError?: (message: string) => void;
 }
 
 export function useCallRecording() {
@@ -114,14 +115,14 @@ export function useCallRecording() {
 
   // ── Start Screen Recording with Audio ───────────────────────────────
   const startScreenRecording = useCallback(
-    async ({ localStream, participants, roomId }: StartRecordingOptions) => {
+    async ({ localStream, participants, roomId, onError }: StartRecordingOptions) => {
       if (recordingType !== 'none') {
         stopRecording();
       }
 
       try {
         if (!navigator.mediaDevices?.getDisplayMedia) {
-          alert('Screen recording is not supported in this browser. Please use Chrome or Edge on desktop.');
+          onError?.('Screen recording is not supported in this browser. Please use Chrome or Edge on desktop.');
           return;
         }
 
@@ -200,8 +201,7 @@ export function useCallRecording() {
         setRecordingType('screen');
       } catch (err: any) {
         if (err.name !== 'NotAllowedError') {
-          console.error('[Recording] Failed to start screen recording:', err);
-          alert('Could not start screen recording: ' + (err.message || 'Permission denied'));
+          onError?.('Could not start screen recording: ' + (err.message || 'Permission denied'));
         }
         stopRecording();
       }
@@ -209,9 +209,9 @@ export function useCallRecording() {
     [recordingType, stopRecording, createMixedAudioDestination]
   );
 
-  // ── Start Audio Only Recording (MP3 / Audio) ─────────────────────────
+  // ── Start Audio Only Recording (WebM / M4A / OGG) ────────────────────
   const startAudioRecording = useCallback(
-    async ({ localStream, participants, roomId }: StartRecordingOptions) => {
+    async ({ localStream, participants, roomId, onError }: StartRecordingOptions) => {
       if (recordingType !== 'none') {
         stopRecording();
       }
@@ -266,8 +266,7 @@ export function useCallRecording() {
         recorder.start(1000);
         setRecordingType('audio');
       } catch (err: any) {
-        console.error('[Recording] Failed to start audio recording:', err);
-        alert('Could not start audio recording: ' + (err.message || 'Unknown error'));
+        onError?.('Could not start audio recording: ' + (err.message || 'Unknown error'));
         stopRecording();
       }
     },
