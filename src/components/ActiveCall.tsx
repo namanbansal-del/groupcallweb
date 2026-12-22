@@ -173,8 +173,20 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call, serverUrl = '' }) 
 
   const handleShareWhatsApp = () => {
     const url = `${window.location.origin}/?room=${callState.roomId}`;
-    const text = `Join my GroupCall 50 Web video meeting!\nRoom: ${callState.roomId}\nLink: ${url}`;
+    const text = `Join my Techugo Internal Meeting!\nRoom: ${callState.roomId}\nLink: ${url}`;
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleShareInvite = async () => {
+    const url = `${window.location.origin}/?room=${callState.roomId}`;
+    const text = `Join my Techugo Internal Meeting!\nRoom: ${callState.roomId}\nLink: ${url}`;
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: 'Techugo Internal Meeting', text, url });
+        return;
+      } catch {}
+    }
+    handleCopyRoomCode();
   };
 
   // Keyboard shortcuts (Meet-style: Ctrl/Cmd+D mic, Ctrl/Cmd+E camera)
@@ -846,6 +858,15 @@ export const ActiveCall: React.FC<ActiveCallProps> = ({ call, serverUrl = '' }) 
           >
             {copiedRoom ? <Check size={12} color="#10B981" /> : <Copy size={12} />}
             <span className="dock-copy-label">{copiedRoom ? 'Copied' : 'Copy'}</span>
+          </button>
+          <button
+            type="button"
+            className="btn-dock-copy"
+            onClick={handleShareInvite}
+            title="Share meeting invite"
+          >
+            <Share2 size={12} />
+            <span className="dock-copy-label">Share</span>
           </button>
           <button
             type="button"
