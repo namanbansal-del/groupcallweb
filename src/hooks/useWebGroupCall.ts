@@ -2601,6 +2601,9 @@ export function useWebGroupCall({
       if (!peerId) return;
       setCallState((prev) => ({
         ...prev,
+        ...(isMuted === false && prev.hostNotification === 'All participants have been muted.'
+          ? { hostNotification: null }
+          : {}),
         participants: prev.participants.map((p) => {
           if (p.id === peerId || p.socketId === peerId || p.userId === peerId) {
             return {
@@ -3306,6 +3309,15 @@ export function useWebGroupCall({
   const clearHostNotification = useCallback(() => {
     setCallState((prev) => ({ ...prev, hostNotification: null }));
   }, []);
+
+  // Auto-dismiss transient host notification banners after 5 seconds
+  useEffect(() => {
+    if (!callState.hostNotification) return;
+    const t = window.setTimeout(() => {
+      setCallState((prev) => ({ ...prev, hostNotification: null }));
+    }, 5000);
+    return () => window.clearTimeout(t);
+  }, [callState.hostNotification]);
 
   const admitParticipant = useCallback(
     (targetSocketId: string) => {

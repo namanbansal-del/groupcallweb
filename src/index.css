@@ -909,6 +909,8 @@ body,
 .avatar-circle-lg {
   width: 96px;
   height: 96px;
+  flex-shrink: 0;
+  aspect-ratio: 1 / 1;
   border-radius: 50%;
   background: var(--avatar-bg);
   color: var(--avatar-text);
