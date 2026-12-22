@@ -89,7 +89,7 @@ export function App() {
       s.off('connect_error', onConnectError);
       s.disconnect();
     };
-  }, [serverUrl]);
+  }, [serverUrl, currentUser.id]);
 
   const call = useWebGroupCall({
     socket,
