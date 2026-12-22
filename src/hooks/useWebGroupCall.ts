@@ -2290,7 +2290,17 @@ export function useWebGroupCall({
       }));
       return;
     }
+    // Kicked user: stop tracks, close peer connections, disconnect socket, and return to Home (/)
     leaveGroupCallRef.current();
+    try {
+      socket?.disconnect();
+    } catch {}
+    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+      window.history.replaceState(null, '', '/');
+    } else if (typeof window !== 'undefined' && window.location.search) {
+      window.history.replaceState(null, '', '/');
+    }
+    setCallState((prev) => ({ ...prev, roomId: null }));
     setRemovedNotice(payload?.reason || 'You were removed from the meeting by the host.');
   }, [currentUser.id, socket]);
 
@@ -2504,7 +2514,10 @@ export function useWebGroupCall({
         kickedPeerIdsRef.current.has(peerId)
       ) return;
 
-      const pc = await createPeer(peerId, userName || name, false);
+      const existingUser = stateRef.current.participants.find(
+        (p) => p.socketId === peerId || p.id === peerId
+      );
+      const pc = await createPeer(peerId, userName || name || existingUser?.name, false);
       if (!pc) return;
 
       try {
