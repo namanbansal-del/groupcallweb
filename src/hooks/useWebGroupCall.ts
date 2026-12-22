@@ -158,6 +158,7 @@ export function useWebGroupCall({
   const leaveGroupCallRef = useRef<() => void>(() => {});
   const onUserDisconnectedRef = useRef<((payload: any) => void) | null>(null);
   const iceRestartAttemptsRef = useRef<Map<string, number>>(new Map());
+  const kickedPeerIdsRef = useRef<Set<string>>(new Set());
   const MAX_ICE_RESTART_ATTEMPTS = 3;
 
   // ── ICE Candidate Buffer to prevent race conditions ─────────────
@@ -272,12 +273,15 @@ export function useWebGroupCall({
       const primaryId = info.id || info.socketId || info.userId;
       if (!primaryId) return list;
 
-      // Never add self as a remote participant
+      // Never add self or kicked participants as a remote participant
       if (
         primaryId === myUserId ||
         primaryId === mySocketId ||
         info.socketId === mySocketId ||
-        info.userId === myUserId
+        info.userId === myUserId ||
+        kickedPeerIdsRef.current.has(primaryId) ||
+        (info.socketId && kickedPeerIdsRef.current.has(info.socketId)) ||
+        (info.userId && kickedPeerIdsRef.current.has(info.userId))
       ) {
         return list;
       }
@@ -452,6 +456,8 @@ export function useWebGroupCall({
               setRemovedNotice('You were removed from the meeting by the host.');
             } else if (data.targetId || data.targetUserId) {
               const tid = data.targetId || data.targetUserId;
+              if (data.targetId) kickedPeerIdsRef.current.add(data.targetId);
+              if (data.targetUserId) kickedPeerIdsRef.current.add(data.targetUserId);
               const pc = peersRef.current.get(tid);
               if (pc) {
                 pc.close();
@@ -795,7 +801,12 @@ export function useWebGroupCall({
   // ── Create Peer Connection for a Remote Peer (socketId) ───────────
   const createPeer = useCallback(
     async (remoteSocketId: string, _remoteUserName?: string, isInitiator: boolean = false) => {
-      if (!remoteSocketId || remoteSocketId === socket?.id || remoteSocketId === currentUser.id) {
+      if (
+        !remoteSocketId ||
+        remoteSocketId === socket?.id ||
+        remoteSocketId === currentUser.id ||
+        kickedPeerIdsRef.current.has(remoteSocketId)
+      ) {
         return null as any;
       }
 
@@ -2197,6 +2208,7 @@ export function useWebGroupCall({
     if (stateRef.current.status === 'idle') return;
     const targetId = payload?.targetSocketId || payload?.targetId || payload?.socketId;
     if (targetId && targetId !== socket?.id && targetId !== currentUser.id) {
+      kickedPeerIdsRef.current.add(targetId);
       const pc = peersRef.current.get(targetId);
       if (pc) {
         pc.close();
@@ -2386,8 +2398,14 @@ export function useWebGroupCall({
       const userName = payload.userName || payload.user?.name || `User_${(socketId || '').slice(0, 4)}`;
 
       if (!socketId) return;
-      if (socketId === socket.id || socketId === currentUser.id || userId === currentUser.id) {
-        return; // Ignore self
+      if (
+        socketId === socket.id ||
+        socketId === currentUser.id ||
+        userId === currentUser.id ||
+        kickedPeerIdsRef.current.has(socketId) ||
+        kickedPeerIdsRef.current.has(userId)
+      ) {
+        return; // Ignore self or kicked peer
       }
 
 
@@ -2411,7 +2429,13 @@ export function useWebGroupCall({
     const onOffer = async ({ from, offer, sdp, senderId }: { from?: string; offer?: any; sdp?: any; senderId?: string }) => {
       const peerId = from || senderId;
       const remoteOffer = offer || sdp;
-      if (!peerId || !remoteOffer || peerId === socket.id || peerId === currentUser.id) return;
+      if (
+        !peerId ||
+        !remoteOffer ||
+        peerId === socket.id ||
+        peerId === currentUser.id ||
+        kickedPeerIdsRef.current.has(peerId)
+      ) return;
 
       const pc = await createPeer(peerId, undefined, false);
       if (!pc) return;
@@ -3171,6 +3195,9 @@ export function useWebGroupCall({
       );
       const targetSocketId = target?.socketId || peerId;
       const targetUserId = target?.userId || peerId;
+      kickedPeerIdsRef.current.add(peerId);
+      kickedPeerIdsRef.current.add(targetSocketId);
+      kickedPeerIdsRef.current.add(targetUserId);
       const payload = {
         targetId: targetSocketId,
         targetSocketId,
@@ -3255,6 +3282,7 @@ export function useWebGroupCall({
   const admitParticipant = useCallback(
     (targetSocketId: string) => {
       if (!socket) return;
+      kickedPeerIdsRef.current.delete(targetSocketId);
       socket.emit('admit-user', { targetSocketId });
       socket.emit('host:admit-entry', {
         targetId: targetSocketId,
