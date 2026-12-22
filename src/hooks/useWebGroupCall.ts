@@ -1448,6 +1448,7 @@ export function useWebGroupCall({
           emitJoin();
         } else if (socket) {
           socket.once('connect', emitJoin);
+          socket.connect();
         }
       } catch (err: any) {
         setCallState((prev) => ({
