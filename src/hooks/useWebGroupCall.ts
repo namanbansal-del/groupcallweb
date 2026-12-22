@@ -207,25 +207,28 @@ export function useWebGroupCall({
     return audioContextRef.current;
   }, []);
 
-  // Gentle two-note chime when someone asks to join (Waiting Room)
+  // Crisp, louder three-note chime when someone asks to join (Waiting Room)
   const playKnockChime = useCallback(() => {
     try {
       const ctx = getOrCreateAudioContext();
       if (!ctx) return;
       const now = ctx.currentTime;
-      const notes = [587.33, 880]; // D5 -> A5
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.connect(ctx.destination);
+      const notes = [659.25, 880, 1174.66]; // E5 -> A5 -> D6
       notes.forEach((freq, idx) => {
+        const start = now + idx * 0.11;
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, now + idx * 0.12);
-        gain.gain.setValueAtTime(0.0001, now + idx * 0.12);
-        gain.gain.exponentialRampToValueAtTime(0.16, now + idx * 0.12 + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.12 + 0.22);
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(0.65, start + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.32);
         osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now + idx * 0.12);
-        osc.stop(now + idx * 0.12 + 0.24);
+        gain.connect(compressor);
+        osc.start(start);
+        osc.stop(start + 0.35);
       });
     } catch {}
   }, [getOrCreateAudioContext]);
