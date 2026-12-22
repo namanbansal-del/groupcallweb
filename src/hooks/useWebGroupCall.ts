@@ -488,8 +488,15 @@ export function useWebGroupCall({
           }
 
           if (data.type === 'chat') {
-            setChat((p) =>
-              p.some((m) => m.id === data.id)
+            setChat((p) => {
+              const dup = p.some(
+                (m) =>
+                  m.id === data.id ||
+                  (m.text === data.text &&
+                    m.name === data.name &&
+                    Math.abs(m.ts - (data.ts || 0)) < 5000)
+              );
+              return dup
                 ? p
                 : [
                     ...p,
@@ -500,8 +507,8 @@ export function useWebGroupCall({
                       text: data.text,
                       ts: data.ts,
                     },
-                  ]
-            );
+                  ];
+            });
             setUnreadChat((n) => n + 1);
             return;
           }
@@ -2832,6 +2839,12 @@ export function useWebGroupCall({
     socket.on('change-name', onPeerNameChange);
     socket.on('recording-status', onRecordingStatus);
     const onChatMessage = (raw: any) => {
+      if (
+        (raw?.socketId && raw.socketId === socket?.id) ||
+        (raw?.userId && raw.userId === currentUser.id)
+      ) {
+        return;
+      }
       const msg: ChatMessage = {
         id: raw?.id || `${raw?.socketId || 'srv'}-${raw?.ts || Date.now()}`,
         userId: raw?.userId || raw?.socketId || 'remote',
@@ -2845,7 +2858,16 @@ export function useWebGroupCall({
           : {}),
       };
       if (!msg.text && !msg.file) return;
-      setChat((p) => (p.some((x) => x.id === msg.id) ? p : [...p, msg]));
+      setChat((p) => {
+        const dup = p.some(
+          (x) =>
+            x.id === msg.id ||
+            (x.text === msg.text &&
+              x.name === msg.name &&
+              Math.abs(x.ts - msg.ts) < 5000)
+        );
+        return dup ? p : [...p, msg];
+      });
       setUnreadChat((c) => c + 1);
     };
     const onPollUpsert = (poll: PollItem) => {
@@ -3123,12 +3145,12 @@ export function useWebGroupCall({
       setChat((p) => [...p, m]);
       broadcast({ type: 'chat', ...m });
       socket?.emit('chat:send', {
+        id: m.id,
         roomCode: stateRef.current.roomId,
         text,
         fileUrl: file?.dataUrl,
         fileName: file?.name,
       });
-      socket?.emit('chat:message', { roomId: stateRef.current.roomId, message: m });
     },
     [broadcast, currentUser.id, socket]
   );
