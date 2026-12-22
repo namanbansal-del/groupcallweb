@@ -727,9 +727,9 @@ export const Lobby: React.FC<LobbyProps> = ({
                 )}
               </div>
 
-              <h1 className="lobby-title">Enterprise WebRTC Group Calling</h1>
+              <h1 className="lobby-title">Techugo Internal Meeting</h1>
               <p className="lobby-subtitle">
-                HD Video Meetings supporting up to 50 concurrent participants
+                Secure HD video collaboration &amp; team conferencing
               </p>
             </div>
 
