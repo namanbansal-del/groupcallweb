@@ -2861,6 +2861,16 @@ export function useWebGroupCall({
       if (payload?.startedAt) {
         startedAtRef.current = payload.startedAt;
       }
+      if (payload?.settings) {
+        onHostSettingsUpdate(payload.settings);
+      }
+      if (targetRoom) {
+        socket.emit('chat:get-history', { roomCode: targetRoom }, (res: any) => {
+          if (Array.isArray(res?.messages)) {
+            setChat(res.messages);
+          }
+        });
+      }
       if (Array.isArray(payload?.users)) {
         onAllUsers(payload);
         return;
@@ -3030,16 +3040,28 @@ export function useWebGroupCall({
         question: raw.question,
         createdBy: raw.createdBy || 'Host',
         createdAt: raw.createdAt || Date.now(),
-        options: rawOpts.map((o: any, idx: number) =>
-          typeof o === 'string'
-            ? { id: String(idx), text: o, votes: [] }
-            : {
-                id: o?.id ?? String(idx),
-                text: o?.text ?? `Option ${idx + 1}`,
-                votes: Array.isArray(o?.votes) ? o.votes : [],
-                ...(typeof o?.votes === 'number' ? { count: o.votes } : {}),
-              }
-        ),
+        options: rawOpts.map((o: any, idx: number) => {
+          if (typeof o === 'string') return { id: String(idx), text: o, votes: [] };
+          const voters = Array.isArray(o?.voters)
+            ? o.voters
+            : Array.isArray(o?.votes)
+            ? o.votes
+            : [];
+          const numCount =
+            typeof o?.count === 'number'
+              ? o.count
+              : typeof o?.voteCount === 'number'
+              ? o.voteCount
+              : typeof o?.votes === 'number'
+              ? o.votes
+              : undefined;
+          return {
+            id: o?.id ?? String(idx),
+            text: o?.text ?? `Option ${idx + 1}`,
+            votes: voters,
+            ...(numCount !== undefined ? { count: numCount } : {}),
+          };
+        }),
       };
     };
     const normalizeQa = (raw: any): QAItem | null => {
@@ -3052,6 +3074,12 @@ export function useWebGroupCall({
         createdAt: raw.createdAt || Date.now(),
       };
     };
+    const getPollTotal = (p: PollItem) =>
+      p.options.reduce(
+        (s, o: any) =>
+          s + Math.max(Array.isArray(o?.votes) ? o.votes.length : 0, Number(o?.count ?? 0) || 0),
+        0
+      );
     const onPollUpsert = (rawPoll: any) => {
       const poll = normalizePoll(rawPoll);
       if (!poll) return;
@@ -3061,7 +3089,14 @@ export function useWebGroupCall({
             p.id === poll.id ||
             (p.question === poll.question && Math.abs((p.createdAt || 0) - (poll.createdAt || 0)) < 5000)
         );
-        return idx >= 0 ? prev.map((p, i) => (i === idx ? poll : p)) : [...prev, poll];
+        if (idx >= 0) {
+          const existing = prev[idx];
+          if (getPollTotal(poll) === 0 && getPollTotal(existing) > 0) {
+            return prev.map((p, i) => (i === idx ? { ...poll, options: existing.options } : p));
+          }
+          return prev.map((p, i) => (i === idx ? poll : p));
+        }
+        return [...prev, poll];
       });
     };
     const onQaUpsert = (rawQ: any) => {
@@ -3351,6 +3386,9 @@ export function useWebGroupCall({
       socket?.emit('chat:send', {
         id: m.id,
         roomCode: stateRef.current.roomId,
+        roomId: stateRef.current.roomId,
+        userName: m.name,
+        userId: currentUser.id,
         text,
         fileUrl: file?.dataUrl,
         fileName: file?.name,

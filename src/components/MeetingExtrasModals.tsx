@@ -122,7 +122,10 @@ export const PollsQAModal: React.FC<{
             {(Array.isArray(polls) ? polls : []).map((poll) => {
               const safeOpts = Array.isArray(poll?.options) ? poll.options : [];
               const getCount = (o: any) =>
-                Array.isArray(o?.votes) ? o.votes.length : Number(o?.votes ?? o?.count ?? 0) || 0;
+                Math.max(
+                  Array.isArray(o?.votes) ? o.votes.length : 0,
+                  Number(o?.count ?? o?.voteCount ?? (typeof o?.votes === 'number' ? o.votes : 0)) || 0
+                );
               const totalVotes = safeOpts.reduce((s, o) => s + getCount(o), 0);
               return (
                 <div key={poll.id || poll.question} className="extra-card-box">
