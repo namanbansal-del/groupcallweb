@@ -60,7 +60,14 @@ export const ParticipantVideoTile: React.FC<ParticipantVideoTileProps> = ({
     videoEl.setAttribute('webkit-playsinline', 'true');
 
     const checkReady = () => {
-      if (videoEl && videoEl.videoWidth > 0) {
+      const hasUnmutedRemoteTrack =
+        isLocal ||
+        Boolean(
+          stream &&
+            typeof stream.getVideoTracks === 'function' &&
+            stream.getVideoTracks().some((t) => t.readyState === 'live' && !t.muted)
+        );
+      if (videoEl && videoEl.videoWidth > 0 && hasUnmutedRemoteTrack) {
         setHasFrames(true);
       }
     };
