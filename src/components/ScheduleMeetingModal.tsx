@@ -38,7 +38,7 @@ export const ScheduleMeetingModal: React.FC<ScheduleMeetingModalProps> = ({
     if (!serverUrl) return;
     try {
       const res = await fetch(`${serverUrl}/api/calling/scheduled`);
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (Array.isArray(data?.meetings)) {
         setScheduledList(data.meetings);
       }

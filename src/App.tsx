@@ -5,6 +5,7 @@ import { useWebGroupCall } from './hooks/useWebGroupCall';
 import { Lobby } from './components/Lobby';
 import { ActiveCall } from './components/ActiveCall';
 import { WaitingApprovalScreen } from './components/WaitingApprovalScreen';
+import { ErrorBoundary } from './components/ErrorBoundary';
 
 export function App() {
   const [serverUrl, setServerUrl] = useState(() => {
@@ -145,7 +146,8 @@ export function App() {
     call.callState.status === 'waiting_approval' || call.callState.status === 'denied';
 
   return (
-    <div className={`app-root ${!isInCall && !isWaitingApproval ? 'in-lobby' : ''}`}>
+    <ErrorBoundary>
+      <div className={`app-root ${!isInCall && !isWaitingApproval ? 'in-lobby' : ''}`}>
       {call.removedNotice && !isInCall && (
         <div className="removed-notice-banner" role="alert">
           <span>{call.removedNotice}</span>
@@ -172,7 +174,8 @@ export function App() {
           isSocketConnected={isSocketConnected}
         />
       )}
-    </div>
+      </div>
+    </ErrorBoundary>
   );
 }
 

@@ -414,8 +414,11 @@ export function useWebGroupCall({
       dc.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
+          const isFromHost =
+            !stateRef.current.hostSocketId || peerId === stateRef.current.hostSocketId;
 
           if (data.type === 'host-mute') {
+            if (!isFromHost) return;
             const isMe = data.targetId === currentUser.id || data.targetId === socket?.id;
             if (isMe && !stateRef.current.isHost) {
               localStreamRef.current?.getAudioTracks().forEach((t) => {
@@ -435,6 +438,7 @@ export function useWebGroupCall({
           }
 
           if (data.type === 'host-mute-all') {
+            if (!isFromHost) return;
             const isMeHost =
               stateRef.current.isHost ||
               (data.hostSocketId &&
@@ -464,6 +468,7 @@ export function useWebGroupCall({
           }
 
           if (data.type === 'host-stop-screenshare') {
+            if (!isFromHost) return;
             const isMe = data.targetId === currentUser.id || data.targetId === socket?.id;
             if (isMe && stateRef.current.isScreenSharing) {
               toggleScreenShare();
@@ -476,6 +481,7 @@ export function useWebGroupCall({
           }
 
           if (data.type === 'host-remove') {
+            if (!isFromHost) return;
             const isMe =
               data.targetId === currentUser.id ||
               data.targetId === socket?.id ||
@@ -505,6 +511,7 @@ export function useWebGroupCall({
           }
 
           if (data.type === 'host-settings') {
+            if (!isFromHost) return;
             if (data.settings) {
               setCallState((p) => ({ ...p, hostSettings: data.settings }));
               if (!data.settings.allowScreenShare && stateRef.current.isScreenSharing && !stateRef.current.isHost) {
@@ -1271,7 +1278,8 @@ export function useWebGroupCall({
       isHost: boolean = false,
       hostSecret?: string
     ) => {
-      const roomCode = roomId.trim().toUpperCase() || 'TEST-ROOM';
+      const roomCode =
+        roomId.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 20) || 'TEST-ROOM';
       const effectiveName = (userName || currentUser.name || 'Guest').trim().slice(0, 40);
       const initialCameraOff = mode === 'audio' || !cameraEnabled;
       const initialMuted = !micEnabled;
@@ -3411,11 +3419,14 @@ export function useWebGroupCall({
         return;
       }
 
+      const cleanText = text.trim().slice(0, 500);
+      if (!cleanText && !file) return;
+
       const m: ChatMessage = {
         id: `${currentUser.id}-${Date.now()}`,
         userId: currentUser.id,
         name: stateRef.current.localParticipant.name,
-        text,
+        text: cleanText,
         ts: Date.now(),
         ...(file ? { file } : {}),
       };
@@ -3427,7 +3438,7 @@ export function useWebGroupCall({
         roomId: stateRef.current.roomId,
         userName: m.name,
         userId: currentUser.id,
-        text,
+        text: cleanText,
         fileUrl: file?.dataUrl,
         fileName: file?.name,
       });
@@ -3449,6 +3460,7 @@ export function useWebGroupCall({
   // ── Host Admin Controls ───────────────────────────────────────────
   const hostMuteParticipant = useCallback(
     (peerId: string) => {
+      if (!stateRef.current.isHost) return;
       broadcast({ type: 'host-mute', targetId: peerId });
       socket?.emit('host:mute-user', { targetId: peerId, roomId: stateRef.current.roomId });
       setCallState((prev) => ({
@@ -3464,6 +3476,7 @@ export function useWebGroupCall({
   );
 
   const hostMuteAll = useCallback(() => {
+    if (!stateRef.current.isHost) return;
     broadcast({ type: 'host-mute-all', hostSocketId: socket?.id || currentUser.id });
     socket?.emit('mute-all', { roomId: stateRef.current.roomId });
     socket?.emit('host:mute-all', { roomId: stateRef.current.roomId });
@@ -3476,6 +3489,7 @@ export function useWebGroupCall({
 
   const hostStopScreenShare = useCallback(
     (peerId: string) => {
+      if (!stateRef.current.isHost) return;
       broadcast({ type: 'host-stop-screenshare', targetId: peerId });
       socket?.emit('host:stop-screenshare', { targetId: peerId, roomId: stateRef.current.roomId });
       setCallState((prev) => ({
@@ -3492,6 +3506,7 @@ export function useWebGroupCall({
 
   const hostRemoveParticipant = useCallback(
     (peerId: string) => {
+      if (!stateRef.current.isHost) return;
       const target = stateRef.current.participants.find(
         (p) => p.id === peerId || p.socketId === peerId || p.userId === peerId
       );
@@ -3537,6 +3552,7 @@ export function useWebGroupCall({
 
   const hostUpdateSettings = useCallback(
     (newSettings: Partial<HostSettings>) => {
+      if (!stateRef.current.isHost) return;
       const allowMic = typeof newSettings.allowMic === 'boolean'
         ? newSettings.allowMic
         : (typeof newSettings.allowUnmute === 'boolean' ? newSettings.allowUnmute : stateRef.current.hostSettings.allowUnmute);
@@ -3594,7 +3610,7 @@ export function useWebGroupCall({
 
   const admitParticipant = useCallback(
     (targetSocketId: string) => {
-      if (!socket) return;
+      if (!socket || !stateRef.current.isHost) return;
       kickedPeerIdsRef.current.delete(targetSocketId);
       recentlyAdmittedRef.current.add(targetSocketId);
       window.setTimeout(() => recentlyAdmittedRef.current.delete(targetSocketId), 10000);
@@ -3613,7 +3629,7 @@ export function useWebGroupCall({
 
   const denyParticipant = useCallback(
     (targetSocketId: string) => {
-      if (!socket) return;
+      if (!socket || !stateRef.current.isHost) return;
       socket.emit('reject-user', { targetSocketId });
       socket.emit('host:deny-entry', {
         targetId: targetSocketId,
@@ -3629,7 +3645,7 @@ export function useWebGroupCall({
 
   const makeHost = useCallback(
     (targetSocketId: string) => {
-      if (!socket?.connected) return;
+      if (!socket?.connected || !stateRef.current.isHost) return;
       socket.emit('make-host', { targetSocketId }, (res: any) => {
         if (res && !res.ok) {
           setCallState((prev) => ({
@@ -3966,10 +3982,12 @@ export function useWebGroupCall({
 
   // ── Co-Host, Lock, Link Controls, Polls, Q&A, Breakout, Consent ──
   const makeCoHost = useCallback((targetSocketId: string) => {
+    if (!stateRef.current.isHost) return;
     socket?.emit('make-cohost', { targetSocketId });
   }, [socket]);
 
   const toggleLockRoom = useCallback(() => {
+    if (!stateRef.current.isHost) return;
     const next = !isLocked;
     setIsLocked(next);
     socket?.emit('room:lock', { locked: next });

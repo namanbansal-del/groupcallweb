@@ -106,7 +106,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
               <span>{new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
             </div>
             <div className="chat-text">{renderMessageWithLinks(m.text)}</div>
-            {m.file && (
+            {m.file &&
+              /^https?:\/\/|^data:(image\/(png|jpeg|gif|webp)|application\/pdf|text\/plain)/i.test(
+                m.file.dataUrl || ''
+              ) && (
               <div style={{ marginTop: 6 }}>
                 {m.file.type.startsWith('image/') ? (
                   <a href={m.file.dataUrl} download={m.file.name}>

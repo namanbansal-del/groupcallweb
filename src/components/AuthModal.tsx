@@ -130,7 +130,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ phone: fullPhone, purpose: mode }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Failed to send OTP');
       setOtpSent(true);
       if (data.devOtp || data.otp) {
@@ -206,7 +206,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             newPassword,
           }),
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || 'Password reset failed');
         setSuccess('Password updated! You can now sign in.');
         setTimeout(() => {
@@ -245,7 +245,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         body: JSON.stringify(body),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data.error || 'Authentication request failed');
       }
